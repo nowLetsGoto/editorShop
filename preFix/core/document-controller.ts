@@ -1,0 +1,156 @@
+import type { DiskStamp, DocumentId, DocumentSummary, TextEdit, WriteMeta } from '../../shared/document';
+
+export class DocumentController {
+  private text: string;
+  private revision = 0;
+  private savedText: string;
+  private savedMeta: WriteMeta;
+  private readonly listeners = new Set<(summary: DocumentSummary) => void>();
+  private readonly history: string[] = [];
+  private historyIndex = -1;
+  private saving = false;
+
+  constructor(
+    readonly id: DocumentId,
+    public uri: string,
+    text: string,
+    public meta: WriteMeta,
+    private disk: DiskStamp,
+    private readonly mode: 'editable' | 'protected-readonly' = 'editable'
+  ) {
+    this.text = text;
+    this.savedText = text;
+    this.savedMeta = { ...meta };
+    this.pushHistory(text);
+  }
+
+  get value(): string {
+    return this.text;
+  }
+
+  get currentRevision(): number {
+    return this.revision;
+  }
+
+  get diskStamp(): DiskStamp {
+    return { ...this.disk };
+  }
+
+  get dirty(): boolean {
+    return this.text !== this.savedText || !sameMeta(this.meta, this.savedMeta);
+  }
+
+  get readOnly(): boolean {
+    return this.mode === 'protected-readonly';
+  }
+
+  summary(): DocumentSummary {
+    return {
+      id: this.id,
+      uri: this.uri,
+      revision: this.revision,
+      dirty: this.dirty,
+      saving: this.saving,
+      meta: { ...this.meta }
+    };
+  }
+
+  subscribe(listener: (summary: DocumentSummary) => void): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  setSaving(value: boolean): void {
+    if (this.saving === value) return;
+    this.saving = value;
+    this.emit();
+  }
+
+  applyEdits(edits: TextEdit[], baseRevision = this.revision): number {
+    if (this.readOnly) throw new Error('混合换行文档需先明确转换');
+    if (baseRevision !== this.revision) throw new Error('文档版本已变化');
+    validateEdits(edits, this.text);
+
+    for (const edit of [...edits].sort((left, right) => right.startUtf16 - left.startUtf16)) {
+      this.text = this.text.slice(0, edit.startUtf16) + edit.text + this.text.slice(edit.endUtf16);
+    }
+
+    this.revision += 1;
+    this.pushHistory(this.text);
+    this.emit();
+    return this.revision;
+  }
+
+  undo(): void {
+    if (this.historyIndex <= 0) return;
+    this.historyIndex -= 1;
+    this.text = this.history[this.historyIndex] ?? this.text;
+    this.revision += 1;
+    this.emit();
+  }
+
+  redo(): void {
+    if (this.historyIndex >= this.history.length - 1) return;
+    this.historyIndex += 1;
+    this.text = this.history[this.historyIndex] ?? this.text;
+    this.revision += 1;
+    this.emit();
+  }
+
+  acknowledgeSave(
+    capturedRevision: number,
+    capturedText: string,
+    disk: DiskStamp,
+    capturedMeta = this.meta,
+    savedUri = this.uri
+  ): void {
+    if (capturedRevision > this.revision) throw new Error('保存确认的版本尚未进入文档');
+    this.savedText = capturedText;
+    this.savedMeta = { ...capturedMeta };
+    this.disk = { ...disk };
+    this.uri = savedUri;
+    this.emit();
+  }
+
+  private pushHistory(value: string): void {
+    this.history.splice(this.historyIndex + 1);
+    this.history.push(value);
+    this.historyIndex = this.history.length - 1;
+  }
+
+  private emit(): void {
+    const summary = this.summary();
+    this.listeners.forEach((listener) => listener(summary));
+  }
+}
+
+function validateEdits(edits: TextEdit[], text: string): void {
+  const ascending = [...edits].sort((left, right) => left.startUtf16 - right.startUtf16);
+  let previousEnd = -1;
+  for (const edit of ascending) {
+    if (!Number.isInteger(edit.startUtf16) || !Number.isInteger(edit.endUtf16) ||
+        edit.startUtf16 < 0 || edit.endUtf16 < edit.startUtf16 || edit.endUtf16 > text.length ||
+        edit.startUtf16 < previousEnd || splitsSurrogatePair(text, edit.startUtf16) ||
+        splitsSurrogatePair(text, edit.endUtf16)) {
+      throw new Error('编辑范围无效或重叠');
+    }
+    previousEnd = edit.endUtf16;
+  }
+}
+
+function splitsSurrogatePair(text: string, offset: number): boolean {
+  return offset > 0 && offset < text.length &&
+    isHighSurrogate(text.charCodeAt(offset - 1)) && isLowSurrogate(text.charCodeAt(offset));
+}
+
+function isHighSurrogate(value: number): boolean {
+  return value >= 0xd800 && value <= 0xdbff;
+}
+
+function isLowSurrogate(value: number): boolean {
+  return value >= 0xdc00 && value <= 0xdfff;
+}
+
+function sameMeta(left: WriteMeta, right: WriteMeta): boolean {
+  return left.encoding === right.encoding && left.bom === right.bom && left.eol === right.eol;
+}

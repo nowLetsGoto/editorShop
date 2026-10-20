@@ -1,0 +1,6 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import type { WriteMeta } from '../../shared/document';
+export interface RecoveryRecord { id: string; uri: string; text: string; meta: WriteMeta; createdAt: string; }
+export class RecoveryService { constructor(private readonly root: string) {} private async ensure() { await fs.mkdir(this.root, { recursive: true, mode: 0o700 }); } async checkpoint(uri: string, text: string, meta: WriteMeta): Promise<string> { await this.ensure(); const id = crypto.randomUUID(); await fs.writeFile(path.join(this.root, `${id}.json`), JSON.stringify({ id, uri, text, meta, createdAt: new Date().toISOString() }), { mode: 0o600 }); return id; } async list(): Promise<RecoveryRecord[]> { await this.ensure(); const names = await fs.readdir(this.root); const records: RecoveryRecord[] = []; for (const name of names.filter((item) => item.endsWith('.json'))) { try { records.push(JSON.parse(await fs.readFile(path.join(this.root, name), 'utf8')) as RecoveryRecord); } catch { /* 损坏快照跳过，避免阻塞启动 */ } } return records; } async discard(id: string): Promise<void> { await fs.rm(path.join(this.root, `${id}.json`), { force: true }); } }

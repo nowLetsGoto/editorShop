@@ -1,0 +1,43 @@
+import { describe, expect, it } from 'vitest';
+import { isSameOrInside, parentOf } from '../preFix/workbench/entry-paths';
+
+describe('isSameOrInside', () => {
+  it('自身与子路径都算在内', () => {
+    expect(isSameOrInside('/a/b', '/a/b')).toBe(true);
+    expect(isSameOrInside('/a/b', '/a/b/c.txt')).toBe(true);
+  });
+
+  it('前缀相同的兄弟路径不算在内', () => {
+    // 裸 startsWith 会把 /a/bc 误判为在 /a/b 内
+    expect(isSameOrInside('/a/b', '/a/bc')).toBe(false);
+    expect(isSameOrInside('/a/b', '/a/bc/d')).toBe(false);
+  });
+
+  it('兼容反斜杠分隔符', () => {
+    expect(isSameOrInside('C:\\a\\b', 'C:\\a\\b\\c.txt')).toBe(true);
+    expect(isSameOrInside('C:\\a\\b', 'C:\\a\\bc')).toBe(false);
+  });
+
+  it('父路径不在目标路径内时返回 false', () => {
+    expect(isSameOrInside('/a/b/c', '/a/b')).toBe(false);
+    expect(isSameOrInside('/a', '/b')).toBe(false);
+  });
+});
+
+describe('parentOf', () => {
+  it('取文件所在目录', () => {
+    expect(parentOf('/a/b/c.txt')).toBe('/a/b');
+  });
+
+  it('根目录返回自身', () => {
+    expect(parentOf('/')).toBe('/');
+  });
+
+  it('带尾分隔符时去掉最后一段', () => {
+    expect(parentOf('/a/b/')).toBe('/a/b');
+  });
+
+  it('兼容反斜杠', () => {
+    expect(parentOf('C:\\a\\b.txt')).toBe('C:\\a');
+  });
+});

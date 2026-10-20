@@ -1,0 +1,10 @@
+# 依赖
+node_modules/
+
+# 构建与打包产物（可由源码重新生成）
+dist/
+release/
+
+# 系统与日志
+.DS_Store
+*.log

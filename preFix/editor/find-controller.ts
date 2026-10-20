@@ -1,0 +1,2 @@
+import type { DocumentController } from '../core/document-controller';
+export class FindController { constructor(private readonly document: DocumentController) {} replace(query: string, replacement: string): void { if (!query) return; const edits = []; let offset = 0; while (true) { const index = this.document.value.indexOf(query, offset); if (index < 0) break; edits.push({ startUtf16: index, endUtf16: index + query.length, text: replacement }); offset = index + replacement.length; } if (edits.length) this.document.applyEdits(edits); } }

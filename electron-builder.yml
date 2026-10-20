@@ -1,0 +1,33 @@
+appId: com.local.editor
+productName: LocalCodeEditor
+artifactName: ${productName}-${version}-${arch}.${ext}
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**
+  - package.json
+asar: true
+# node-pty 的 .node 与 spawn-helper 必须是真实文件（且保留可执行位），asar 内的虚拟路径无法 exec。
+asarUnpack:
+  - node_modules/node-pty/**
+mac:
+  target:
+    - dmg
+  icon: build/icon.icns
+  identity: null
+  hardenedRuntime: false
+dmg:
+  sign: false
+  contents:
+    - x: 130
+      y: 220
+      type: file
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
+win:
+  target: nsis
+linux:
+  target: AppImage
