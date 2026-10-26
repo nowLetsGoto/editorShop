@@ -9,7 +9,9 @@ describe('toMonacoOptions', () => {
       wordWrap: true,
       lineNumbers: false,
       tabSize: 2,
-      theme: 'default'
+      theme: 'default',
+      gitBlameInline: true,
+      autoSave: 'onBlur'
     })).toEqual({ fontSize: 18, wordWrap: 'on', lineNumbers: 'off', tabSize: 2 });
   });
 

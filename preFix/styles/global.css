@@ -13,3 +13,81 @@ body {
   /* 兜底：即使将来某个元素意外超出，也只在内部裁剪，绝不出现页面级滚动条 */
   overflow: hidden;
 }
+
+/* 行内 Git blame 的注入文本。
+   Monaco 的 decoration 只接受 inlineClassName（一个字符串类名），没有 StyleX 的入口：
+   它的 DOM 由 Monaco 自己创建，React 渲染树里没有对应节点，所以这段样式只能是全局 CSS。
+   颜色取 muted(#858585) 的等效值，保证在深色编辑器里不抢正文的注意力。
+   必须带 .monaco-editor 前缀提权：注入节点同时带语法着色类（.mtk1），
+   而 Monaco 的样式表是运行时后注入的，同权重的 .blame-inline 会被它的正文色覆盖掉。 */
+.monaco-editor .blame-inline {
+  color: #858585;
+  /* 比正文小一号，读代码时不会把标注误当成代码 */
+  font-size: 0.85em;
+  font-style: italic;
+  /* 注入文本不该被选中后粘进代码，也不该拦截鼠标点击 */
+  user-select: none;
+  pointer-events: none;
+}
+
+/* 原生滚动条：Chromium 默认约 15px 宽、浅灰轨道，在深色面板里又宽又抢眼。
+   统一收成 10px 轨道（左右各 2px 透明边框 → 可见滑块 6px），轨道透明、滑块深灰。
+   必须用全局 CSS：::-webkit-scrollbar 不能挂在 StyleX 的原子类上。
+   作用于所有滚动容器（文件树、源代码管理、插件市场、终端列表），保持同一种观感。 */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: #424242;
+  /* 透明边框 + padding-box 裁剪：滑块比轨道窄，视觉上不贴边 */
+  border: 2px solid transparent;
+  border-radius: 5px;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #565656;
+  background-clip: padding-box;
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+/* Monaco 的滚动条是 DOM 画的，上面的 ::-webkit-scrollbar 规则管不到它：
+   宽度/滑块宽度由 preFix/editor/scrollbar.ts 的 MONACO_SCROLLBAR 统一成 10/6，
+   这里只补圆角，让它和左侧原生滚动条看起来是同一个控件。
+   选择器比 Monaco 自带的 `.monaco-scrollable-element > .scrollbar > .slider`
+   多一层 .monaco-editor，特异性更高，不受样式注入顺序影响。 */
+.monaco-editor .monaco-scrollable-element > .scrollbar > .slider {
+  border-radius: 5px;
+}
+
+/* 差异标色：整行底色，左侧红（改动前）、右侧绿（改动后）。
+   与 .blame-inline 同理——Monaco decoration 只接受类名字符串，DOM 由 Monaco 创建，
+   React 渲染树里没有对应节点，只能用全局 CSS。 */
+.diff-line-removed {
+  background: rgba(248, 81, 73, 0.18);
+}
+
+.diff-line-added {
+  background: rgba(46, 160, 67, 0.18);
+}
+
+/* 对侧缺行时的斜线占位。高度由 Monaco 的 view zone 给出，这里只画条纹。
+   刻意不用红/绿：它表示「这一侧没有对应的行」，既不是新增也不是删除。 */
+.diff-gap-fill {
+  background-image: repeating-linear-gradient(
+    45deg,
+    rgba(140, 140, 140, 0.2) 0,
+    rgba(140, 140, 140, 0.2) 3px,
+    transparent 3px,
+    transparent 7px
+  );
+}

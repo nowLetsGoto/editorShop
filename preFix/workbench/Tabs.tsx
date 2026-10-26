@@ -1,44 +1,50 @@
-import type { DocumentController } from '../core/document-controller';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { IconClose } from './icons';
 
-export function Tabs({ documents, activeUri, onSelect, onClose }: {
-  documents: DocumentController[];
+// 页签只认「一个 uri + 一个标题」，不关心背后是磁盘文件还是差异快照：
+// 差异视图与普通文件因此能混在同一个标签栏里，不必为它另造一套标签栏。
+export interface TabItem {
+  uri: string;
+  title: string;
+  dirty?: boolean;
+}
+
+export function Tabs({ items, activeUri, onSelect, onClose }: {
+  items: TabItem[];
   activeUri: string | undefined;
   onSelect: (uri: string) => void;
   onClose: (uri: string) => void;
 }): JSX.Element {
   return (
     <div role="tablist" {...stylex.props(styles.tabs)}>
-      {documents.map((doc) => {
-        const name = doc.uri.split(/[\\/]/).pop() ?? doc.uri;
-        const selected = doc.uri === activeUri;
+      {items.map((item) => {
+        const selected = item.uri === activeUri;
         return (
           <div
             role="tab"
             aria-selected={selected}
             tabIndex={0}
-            key={doc.uri}
+            key={item.uri}
             {...stylex.props(styles.tab, selected && styles.activeTab)}
-            onClick={() => onSelect(doc.uri)}
+            onClick={() => onSelect(item.uri)}
             onKeyDown={(event) => {
               if (event.key !== 'Enter' && event.key !== ' ') return;
               event.preventDefault();
-              onSelect(doc.uri);
+              onSelect(item.uri);
             }}
           >
-            <span {...stylex.props(styles.tabLabel)}>{name}{doc.dirty ? ' •' : ''}</span>
+            <span {...stylex.props(styles.tabLabel)}>{item.title}{item.dirty ? ' •' : ''}</span>
             {/* 关闭按钮不能嵌在标签按钮里（button 套 button 是非法 HTML），所以标签本身是 div role=tab。 */}
             <button
               type="button"
-              aria-label={`关闭 ${name}`}
+              aria-label={`关闭 ${item.title}`}
               title="关闭"
               {...stylex.props(styles.tabClose)}
               onClick={(event) => {
                 // 关闭不应该顺带激活这个标签。
                 event.stopPropagation();
-                onClose(doc.uri);
+                onClose(item.uri);
               }}
             >
               <IconClose />

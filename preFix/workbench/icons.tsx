@@ -4,6 +4,9 @@ interface IconProps {
   size?: number;
   // 默认与全局一致的 1.4；仅悬停才出现的瞬时动作图标可以微重到 1.5，小尺寸下更扛看。
   strokeWidth?: number;
+  // 十字/横杠类图标的墨迹内缩量（viewBox 单位）。默认 3 留出常规呼吸感；
+  // 需要与实心文件图标（墨迹约 14）在视觉上等大时传更小的值把墨迹撑开。
+  inset?: number;
 }
 
 // 图标只画描边，颜色交给 currentColor；可访问名由外层按钮提供，故 svg 自身 aria-hidden。
@@ -23,15 +26,6 @@ function Svg({ size = 16, strokeWidth = 1.4, children }: IconProps & { children:
     >
       {children}
     </svg>
-  );
-}
-
-export function IconPanel({ size }: IconProps): JSX.Element {
-  return (
-    <Svg size={size}>
-      <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
-      <line x1="6" y1="2.5" x2="6" y2="13.5" />
-    </Svg>
   );
 }
 
@@ -73,23 +67,36 @@ export function IconSettings({ size }: IconProps): JSX.Element {
   );
 }
 
-// 面板标题栏的「新建 / 更多」动作：加号与横杠共用同一套画布与线宽，
-// 只是去掉其中一条线。以前这两个位置用文字字形（+ 与 ⌄），
-// 不同字形的基线/字形高度不一致，排在同一行会上下错位；
-// 换成同构 SVG 后由 16×16 画布保证几何中心重合。
-export function IconPlus({ size = 14, strokeWidth = 1.4 }: IconProps): JSX.Element {
+export function IconExtensions({ size }: IconProps): JSX.Element {
   return (
-    <Svg size={size} strokeWidth={strokeWidth}>
-      <line x1="8" y1="3" x2="8" y2="13" />
-      <line x1="3" y1="8" x2="13" y2="8" />
+    <Svg size={size}>
+      <rect x="2" y="2" width="5" height="5" rx="1" />
+      <rect x="9" y="2" width="5" height="5" rx="1" />
+      <rect x="2" y="9" width="5" height="5" rx="1" />
+      <path d="M9 10.5h2v-2h2v2h2v2h-2v2h-2v-2H9z" />
     </Svg>
   );
 }
 
-export function IconMinus({ size = 14, strokeWidth = 1.4 }: IconProps): JSX.Element {
+
+// 只是去掉其中一条线。以前这两个位置用文字字形（+ 与 ⌄），
+// 不同字形的基线/字形高度不一致，排在同一行会上下错位；
+// 换成同构 SVG 后由 16×16 画布保证几何中心重合。
+export function IconPlus({ size = 14, strokeWidth = 1.4, inset = 3 }: IconProps): JSX.Element {
+  const end = 16 - inset;
   return (
     <Svg size={size} strokeWidth={strokeWidth}>
-      <line x1="3" y1="8" x2="13" y2="8" />
+      <line x1="8" y1={inset} x2="8" y2={end} />
+      <line x1={inset} y1="8" x2={end} y2="8" />
+    </Svg>
+  );
+}
+
+export function IconMinus({ size = 14, strokeWidth = 1.4, inset = 3 }: IconProps): JSX.Element {
+  const end = 16 - inset;
+  return (
+    <Svg size={size} strokeWidth={strokeWidth}>
+      <line x1={inset} y1="8" x2={end} y2="8" />
     </Svg>
   );
 }
@@ -114,7 +121,7 @@ export function IconTerminal({ size = 14 }: IconProps): JSX.Element {
   );
 }
 
-// 拆分：左右两栏（分割线居中，与 IconPanel 的偏心分割线区分开）。
+// 拆分：左右两栏，分割线居中。
 // 2026-10-19：用户反馈悬停图标偏小 → 字号 17→20，字形在画布内拉高
 // （9→11 单位）。原 13×9 横扁造型在 27px 行高里显得只有一丁点。
 export function IconSplit({ size = 20 }: IconProps): JSX.Element {
@@ -122,6 +129,55 @@ export function IconSplit({ size = 20 }: IconProps): JSX.Element {
     <Svg size={size}>
       <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" />
       <line x1="8" y1="2.5" x2="8" y2="13.5" />
+    </Svg>
+  );
+}
+
+// 源代码管理：分支图（两个提交节点 + 一条分叉线）。
+export function IconSourceControl({ size = 16 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <circle cx="4.5" cy="3.5" r="1.7" />
+      <circle cx="4.5" cy="12.5" r="1.7" />
+      <circle cx="11.5" cy="6.2" r="1.7" />
+      <path d="M4.5 5.2v5.6" />
+      <path d="M11.5 7.9c0 2-2.4 3-5.3 3.5" />
+    </Svg>
+  );
+}
+
+// 刷新：开口圆弧 + 箭头，用于 Git 面板手动同步状态。
+export function IconRefresh({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M12.6 8a4.6 4.6 0 1 1-1.35-3.25" />
+      <path d="M12.7 2.6v3.1h-3.1" />
+    </Svg>
+  );
+}
+
+// 打开改动并定位：箭头指向一条竖线（「跳到那一处」）。
+// 与 IconRefresh 区分：这里没有弧线，避免在 16px 下两个图标糊成同一个。
+// 墨迹铺到 2.0–14.0 / 1.7–14.3（12.0×12.6，几何中心即画布中心），与左侧文件类型图标
+// （约 10.7×14.2）等大；之前只铺到 10.2×10.4，放在同一个 24px 按钮里明显比左边的实心文件图标小一圈。
+export function IconGotoChange({ size = 16 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M2.7 2.4v11.2" />
+      <path d="M2.7 8h9.2" />
+      <path d="M9.6 4.6 13.3 8 9.6 11.4" />
+    </Svg>
+  );
+}
+
+// 撤回改动：逆时针的回退箭头。与 IconRefresh（顺时针）方向相反，
+// 一眼能分出「重新读状态」和「把文件退回上一次提交」。
+// 墨迹约 11.9×12.9：回退箭头的圆弧本身已是整圆，与定位图标同处一个体量区间。
+export function IconDiscard({ size = 16 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M3.2 8a5.2 5.2 0 1 0 1.5-3.6" />
+      <path d="M3.1 1.8v3.6h3.6" />
     </Svg>
   );
 }

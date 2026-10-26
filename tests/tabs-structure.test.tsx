@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DocumentController } from '../preFix/core/document-controller';
-import { Tabs, pickNextActiveUri } from '../preFix/workbench/Tabs';
+import { Tabs, pickNextActiveUri, type TabItem } from '../preFix/workbench/Tabs';
 
 const makeDocument = (uri: string, dirty = false): DocumentController => {
   const controller = new DocumentController(
@@ -15,8 +15,15 @@ const makeDocument = (uri: string, dirty = false): DocumentController => {
   return controller;
 };
 
+// 页签只认 uri + 标题，这里把文档映射成页签项，与 App 里的做法保持一致。
+const toItems = (documents: DocumentController[]): TabItem[] => documents.map((document) => ({
+  uri: document.uri,
+  title: document.uri.split('/').pop() ?? document.uri,
+  dirty: document.dirty
+}));
+
 const render = (documents: DocumentController[], activeUri?: string): string => renderToStaticMarkup(
-  <Tabs documents={documents} activeUri={activeUri} onSelect={() => undefined} onClose={() => undefined} />
+  <Tabs items={toItems(documents)} activeUri={activeUri} onSelect={() => undefined} onClose={() => undefined} />
 );
 
 describe('Tabs 结构', () => {

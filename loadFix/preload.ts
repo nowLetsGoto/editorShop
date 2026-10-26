@@ -5,8 +5,35 @@ import type {
   CopyEntryPathRequest,
   DirectoryPage,
   EntryRef,
+  ExtensionInstallRequest,
+  ExtensionSearchRequest,
+  ExtensionSearchResult,
+  DeclarativeBundle,
+  InstalledExtensionDto,
   ExternalChange,
   FolderSelection,
+  GitBlameLine,
+  GitBlameRequest,
+  GitCommitFileSidesRequest,
+  GitCommitFilesRequest,
+  GitCommitFilesResult,
+  GitCommitRequest,
+  GitCommitResult,
+  GitDiffRequest,
+  GitDiffResult,
+  GitFileDiff,
+  GitFileDiffRequest,
+  GitGraphRequest,
+  GitGraphResult,
+  GitLogRequest,
+  GitLogResult,
+  GitPathsRequest,
+  GitRevealRequest,
+  GitRootRequest,
+  GitShowRequest,
+  GitStatus,
+  GitWriteGrantRequest,
+  GitWriteGrantResult,
   OpenSelection,
   Preferences,
   RenameEntryRequest,
@@ -46,9 +73,53 @@ const api = {
     ipcRenderer.invoke('editor.copyEntryPath', payload),
   transferEntry: (payload: TransferEntryRequest): Promise<{ uri: string }> =>
     ipcRenderer.invoke('editor.transferEntry', payload),
-  readPreferences: (): Promise<Preferences> => ipcRenderer.invoke('editor.readPreferences'),  writePreferences: (preferences: Preferences): Promise<void> =>
+  readPreferences: (): Promise<Preferences> => ipcRenderer.invoke('editor.readPreferences'),
+  writePreferences: (preferences: Preferences): Promise<void> =>
     ipcRenderer.invoke('editor.writePreferences', preferences),
   readClipboardText: (): Promise<ClipboardText> => ipcRenderer.invoke('editor.readClipboardText'),
+  writeClipboardText: (payload: ClipboardText): Promise<void> =>
+    ipcRenderer.invoke('editor.writeClipboardText', payload),
+  searchExtensions: (payload: ExtensionSearchRequest): Promise<ExtensionSearchResult> =>
+    ipcRenderer.invoke('editor.searchExtensions', payload),
+  listInstalledExtensions: (): Promise<InstalledExtensionDto[]> =>
+    ipcRenderer.invoke('editor.listInstalledExtensions'),
+  readExtensionIcon: (url: string): Promise<{ dataUrl?: string }> =>
+    ipcRenderer.invoke('editor.readExtensionIcon', { url }),
+  listExtensionBundles: (): Promise<DeclarativeBundle[]> =>
+    ipcRenderer.invoke('editor.listExtensionBundles'),
+  installExtension: (payload: ExtensionInstallRequest): Promise<InstalledExtensionDto> =>
+    ipcRenderer.invoke('editor.installExtension', payload),
+  uninstallExtension: (id: string): Promise<void> =>
+    ipcRenderer.invoke('editor.uninstallExtension', { id }),
+  gitStatus: (payload: GitRootRequest): Promise<GitStatus> =>
+    ipcRenderer.invoke('editor.gitStatus', payload),
+  gitDiff: (payload: GitDiffRequest): Promise<GitDiffResult> =>
+    ipcRenderer.invoke('editor.gitDiff', payload),
+  gitFileDiff: (payload: GitFileDiffRequest): Promise<GitFileDiff> =>
+    ipcRenderer.invoke('editor.gitFileDiff', payload),
+  gitLog: (payload: GitLogRequest): Promise<GitLogResult> =>
+    ipcRenderer.invoke('editor.gitLog', payload),
+  gitBlame: (payload: GitBlameRequest): Promise<GitBlameLine | null> =>
+    ipcRenderer.invoke('editor.gitBlame', payload),
+  gitShow: (payload: GitShowRequest): Promise<GitDiffResult> =>
+    ipcRenderer.invoke('editor.gitShow', payload),
+  gitReveal: (payload: GitRevealRequest): Promise<void> => ipcRenderer.invoke('editor.gitReveal', payload),
+  gitGraph: (payload: GitGraphRequest): Promise<GitGraphResult> =>
+    ipcRenderer.invoke('editor.gitGraph', payload),
+  gitCommitFiles: (payload: GitCommitFilesRequest): Promise<GitCommitFilesResult> =>
+    ipcRenderer.invoke('editor.gitCommitFiles', payload),
+  gitCommitFileSides: (payload: GitCommitFileSidesRequest): Promise<GitFileDiff> =>
+    ipcRenderer.invoke('editor.gitCommitFileSides', payload),
+  gitStage: (payload: GitPathsRequest): Promise<void> =>
+    ipcRenderer.invoke('editor.gitStage', payload),
+  gitUnstage: (payload: GitPathsRequest): Promise<void> =>
+    ipcRenderer.invoke('editor.gitUnstage', payload),
+  gitDiscard: (payload: GitPathsRequest): Promise<void> =>
+    ipcRenderer.invoke('editor.gitDiscard', payload),
+  gitCommit: (payload: GitCommitRequest): Promise<GitCommitResult> =>
+    ipcRenderer.invoke('editor.gitCommit', payload),
+  gitRequestWriteGrant: (payload: GitWriteGrantRequest): Promise<GitWriteGrantResult> =>
+    ipcRenderer.invoke('editor.gitRequestWriteGrant', payload),
   createTerminal: (payload: TerminalCreateRequest): Promise<TerminalCreateResult> =>
     ipcRenderer.invoke('editor.createTerminal', payload),
   writeTerminal: (payload: TerminalWriteRequest): Promise<void> =>

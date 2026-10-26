@@ -1,0 +1,73 @@
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { DeclarativeBundle } from '../shared/protocol';
+
+const state = vi.hoisted(() => ({ dir: '' }));
+
+vi.mock('electron', () => ({ app: { getPath: () => state.dir } }));
+
+const store = await import('../loadFix/extensions/extension-store');
+
+const record = {
+  id: 'vscode.git',
+  displayName: 'Git',
+  publisher: 'vscode',
+  version: '1.95.3',
+  description: 'Git 集成',
+  installedAt: Date.now(),
+  bytes: 5,
+  sha256: 'abc'
+};
+
+const bundle: DeclarativeBundle = {
+  id: 'vscode.git',
+  themes: [],
+  snippets: [],
+  languages: [],
+  executable: true
+};
+
+beforeEach(async () => {
+  state.dir = await mkdtemp(path.join(tmpdir(), 'agentatlas-ext-'));
+});
+
+afterEach(async () => {
+  await rm(state.dir, { recursive: true, force: true });
+});
+
+describe('扩展仓库', () => {
+  it('安装后索引与 bundle 都落盘，且按 id/version 隔离', async () => {
+    await store.saveInstalled(record, bundle);
+
+    expect(await store.listInstalled()).toEqual([record]);
+    expect(await store.listBundles()).toEqual([bundle]);
+    const file = path.join(state.dir, 'extensions', 'packages', 'vscode.git', '1.95.3', 'bundle.json');
+    expect(JSON.parse(await readFile(file, 'utf8'))).toEqual(bundle);
+  });
+
+  it('重复安装同一扩展只保留一条记录', async () => {
+    await store.saveInstalled(record, bundle);
+    await store.saveInstalled({ ...record, installedAt: Date.now() + 1 }, bundle);
+
+    expect(await store.listInstalled()).toHaveLength(1);
+  });
+
+  it('取消安装同时删除记录与整个扩展目录', async () => {
+    await store.saveInstalled(record, bundle);
+    await store.removeInstalled('vscode.git');
+
+    expect(await store.listInstalled()).toEqual([]);
+    expect(await store.listBundles()).toEqual([]);
+    await expect(stat(path.join(state.dir, 'extensions', 'packages', 'vscode.git'))).rejects.toThrow();
+  });
+
+  it('索引损坏时按空列表处理，不抛错', async () => {
+    await store.saveInstalled(record, bundle);
+    const index = path.join(state.dir, 'extensions', 'index.json');
+    await (await import('node:fs/promises')).writeFile(index, '{not json', 'utf8');
+
+    expect(await store.listInstalled()).toEqual([]);
+  });
+});

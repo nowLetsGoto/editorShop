@@ -1,22 +1,55 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { defaultPreferences, type DirectoryEntry, type Preferences, type SaveSelection } from '../shared/protocol';
-import type { SaveOutcome } from '../shared/document';
+import {
+  defaultPreferences,
+  type BlameSource,
+  type DirectoryEntry,
+  type GitBlameLine,
+  type GitCommitSummary,
+  type GitChangeKind,
+  type GitRootRequest,
+  type Preferences,
+  type SaveSelection
+} from '../shared/protocol';
+import type { ExtensionSummary } from './extensions/market-catalog';
+import { useExtensionMarket } from './extensions/use-extension-market';
+import type { OpenResult, SaveOutcome } from '../shared/document';
 import { editorAPI } from './api/editor-api';
 import { DocumentRegistry } from './core/document-registry';
 import type { DocumentController } from './core/document-controller';
 import { ActivityBar, type ActivityItem } from './workbench/ActivityBar';
 import { ContextMenu, type ContextMenuItem } from './workbench/ContextMenu';
 import { ExplorerPane } from './workbench/ExplorerPane';
+import { ExtensionsPanel } from './workbench/ExtensionsPanel';
+import { ExtensionDetails } from './workbench/ExtensionDetails';
+import { GitPanel } from './workbench/GitPanel';
+import { DiffPane } from './workbench/DiffPane';
+import { DiffWorkspace, type DiffWorkspaceStatus } from './workbench/DiffWorkspace';
+import {
+  buildCommitDiffSession,
+  buildTabs,
+  diffTabUri,
+  isCurrentDiffRequest,
+  isSameDiffTarget,
+  requiresDirtyDiffSwitchConfirmation,
+  shouldCloseSessionDocument,
+  type DiffSession
+} from './workbench/diff-session';
+import { useGit } from './git/use-git';
+import { changeCount, absolutePath, fileName, relativePath } from './workbench/git-panel-model';
 import { SearchPanel } from './workbench/SearchPanel';
 import { SettingsDialog } from './workbench/SettingsDialog';
 import { TerminalPanel, type TerminalRequest } from './workbench/TerminalPanel';
 import { SplitPane } from './workbench/SplitPane';
 import { isSameOrInside } from './workbench/entry-paths';
-import { IconFiles, IconPanel, IconSearch, IconSettings } from './workbench/icons';
+import { IconExtensions, IconFiles, IconSearch, IconSettings, IconSourceControl } from './workbench/icons';
 import { Tabs, pickNextActiveUri } from './workbench/Tabs';
 import { ConfirmDialog } from './workbench/ConfirmDialog';
 import { EditorPane, type RevealTarget } from './workbench/EditorPane';
+import { mainLayoutMode } from './workbench/main-layout';
+import { DocumentWatchManager } from './workbench/document-watch-manager';
+import { decideExternalChange, DELETED_NOTICE } from './workbench/external-change';
+import { StatusToast, type ToastMessage } from './workbench/StatusToast';
 import { Toolbar } from './workbench/Toolbar';
 import { StatusBar } from './workbench/StatusBar';
 import { AccessibleDialog } from './ui/radix-boundary';
@@ -24,7 +57,11 @@ import { styles } from './styles/workbench.stylex';
 
 const registry = new DocumentRegistry();
 const documentGrants = new Map<string, string>();
-const watchSubscriptions = new Map<string, { watchId: string; unsubscribe: () => void }>();
+const documentWatchManager = new DocumentWatchManager({
+  onExternal: (documentId, listener) => editorAPI.onExternal(documentId, listener),
+  watch: (request) => editorAPI.watch(request),
+  unwatch: (watchId) => editorAPI.unwatch(watchId)
+});
 
 interface RootSelection {
   uri: string;
@@ -36,22 +73,76 @@ export function App(): JSX.Element {
   const [documents, setDocuments] = useState<DocumentController[]>([]);
   const [activeUri, setActiveUri] = useState<string>();
   const [root, setRoot] = useState<RootSelection>();
-  const [sidebarView, setSidebarView] = useState<'files' | 'search'>('files');
+  type SidebarView = 'files' | 'search' | 'extensions-market' | 'git';
+  const [sidebarView, setSidebarView] = useState<SidebarView>('files');
+  const [selectedExtension, setSelectedExtension] = useState<ExtensionSummary>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reveal, setReveal] = useState<RevealTarget>();
   const [notice, setNotice] = useState<string>();
+  const [toast, setToast] = useState<ToastMessage>();
   const [closingDirty, setClosingDirty] = useState<string>();
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalRequest, setTerminalRequest] = useState<TerminalRequest>();
+  // 暂存/提交的写授权只申请一次，用户拒绝后本次会话不再重复打开系统确认框。
+  // 授权按目录签发，所以切换文件夹时必须一起清空，否则会拿上一个仓库的授权去操作新仓库。
+  const [gitWriteGrantId, setGitWriteGrantId] = useState<string>();
+  // 写操作串行化：连点会同时起两个 git 进程抢 index.lock，表现为莫名的「操作失败」。
+  const [gitBusy, setGitBusy] = useState(false);
+  // 「提交时暂存所有更改」：默认开启，让「写信息 → 提交」一步到位；
+  // 用户一旦手动取消暂存某个文件，就说明他想排除它，这里随之关闭，避免提交时又把它加回来。
+  const [stageAllOnCommit, setStageAllOnCommit] = useState(true);
+  const [diffTarget, setDiffTarget] = useState<{ path: string; title: string; subtitle: string; reveal?: boolean }>();
+  // 文件差异工作区成对展示两侧；路径变化时先转 loading，绝不沿用上一份正文。
+  const [diffSession, setDiffSession] = useState<DiffSession>();
+  const [diffWorkspaceStatus, setDiffWorkspaceStatus] = useState<DiffWorkspaceStatus | 'idle'>('idle');
+  const [diffWorkspacePath, setDiffWorkspacePath] = useState('');
+  const [diffWorkspaceError, setDiffWorkspaceError] = useState<string>();
+  const [pendingDiffRequest, setPendingDiffRequest] = useState<{ path: string; staged: boolean }>();
+  // 待确认撤回的文件路径：有值即打开确认框，确认后清空再执行。
+  const [discardingPaths, setDiscardingPaths] = useState<string[]>();
+  const [diffText, setDiffText] = useState('');
+  const [diffError, setDiffError] = useState<string>();
+  const [history, setHistory] = useState<GitCommitSummary[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
   const revealNonce = useRef(0);
+  const gitBusyRef = useRef(false);
   const terminalNonce = useRef(0);
+  const diffNonce = useRef(0);
+  const diffSessionNonce = useRef(0);
+  const toastNonce = useRef(0);
+  // 提交图跟着 Git 状态一起刷新：提交/暂存/撤回后 status 会变，图也就跟着变。
+  const [gitRefreshKey, setGitRefreshKey] = useState(0);
 
   const active = useMemo(
     () => documents.find((candidate) => candidate.uri === activeUri),
     [documents, activeUri]
   );
+
+  // 只把「已打开的文件夹」当作仓库根；单文件模式下没有仓库概念。
+  const gitRoot = useMemo(
+    () => (root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined),
+    [root?.uri, root?.grantId, root?.kind]
+  );
+  const git = useGit(gitRoot);
+
+  useEffect(() => {
+    setGitWriteGrantId(undefined);
+    setStageAllOnCommit(true);
+  }, [gitRoot?.uri]);
+
+  // Git 状态每次刷新都让提交图重新拉一次：提交、暂存、撤回之后图要跟上。
+  useEffect(() => {
+    setGitRefreshKey((value) => value + 1);
+  }, [git.status]);
+
+  // git 的路径基准是仓库根，不是用户打开的目录；打开子目录时两者不同。
+  const activePath = useMemo(() => {
+    if (!active) return undefined;
+    const base = git.status?.repoRoot ?? gitRoot?.uri;
+    return base ? relativePath(base, active.uri) : undefined;
+  }, [active?.uri, git.status?.repoRoot, gitRoot?.uri]);
 
   useEffect(() => {
     const unsubscribe = documents.map((controller) =>
@@ -61,11 +152,7 @@ export function App(): JSX.Element {
   }, [documents]);
 
   useEffect(() => () => {
-    for (const subscription of watchSubscriptions.values()) {
-      subscription.unsubscribe();
-      void editorAPI.unwatch(subscription.watchId);
-    }
-    watchSubscriptions.clear();
+    documentWatchManager.dispose();
   }, []);
 
   // 偏好只影响显示与编辑选项；读取失败时沿用内置默认值即可，不必打断启动。
@@ -81,35 +168,75 @@ export function App(): JSX.Element {
   };
 
   const openDocument = async (uri: string, grantId: string): Promise<void> => {
+    diffSessionNonce.current += 1;
+    setDiffWorkspaceStatus('idle');
     const result = await editorAPI.readDocument({ id: crypto.randomUUID(), uri, grantId });
     const controller = registry.open(result);
     documentGrants.set(controller.id, grantId);
     setDocuments(registry.all());
     setActiveUri(controller.uri);
+    setDiffTarget(undefined);
 
     await watchDocument(controller, grantId);
   };
 
+  // 只用于「告知」的消息走右下角提示条，不弹模态框挡住用户正在做的事。
+  const showToast = (text: string): void => {
+    toastNonce.current += 1;
+    setToast({ id: toastNonce.current, text });
+  };
+
   const watchDocument = async (controller: DocumentController, grantId: string): Promise<void> => {
-    if (watchSubscriptions.has(controller.id)) return;
-    const unsubscribe = editorAPI.onExternal(controller.id, () => {
-      setNotice(controller.dirty
-        ? '磁盘文件已变化。当前未保存内容已保留；保存时将检查冲突。'
-        : '磁盘文件已变化，请确认是否需要重新打开。');
-    });
+    const request = { documentId: controller.id, uri: controller.uri, grantId };
+    await documentWatchManager.watch(
+      request,
+      () => registry.get(controller.uri) === controller && documentGrants.get(controller.id) === grantId,
+      () => void applyExternalChange(controller, grantId),
+      () => showToast('无法监控文件变化；保存前仍会复核磁盘版本。')
+    );
+  };
+
+  /**
+   * 磁盘变化先看内容再看印记：fs.watch 在 macOS 上连读取都可能触发，
+   * 照单全收就会出现「切换文件时弹窗说文件已变化」。
+   * 内容没变直接忽略；干净文档静默重载；有未保存内容才提示，且提示不打断切换。
+   */
+  const applyExternalChange = async (controller: DocumentController, grantId: string): Promise<void> => {
+    const isCurrent = (): boolean => registry.get(controller.uri) === controller;
+    if (!isCurrent()) return;
+
+    let snapshot: OpenResult;
     try {
-      const watchId = await editorAPI.watch({ documentId: controller.id, uri: controller.uri, grantId });
-      watchSubscriptions.set(controller.id, { watchId, unsubscribe });
+      snapshot = await editorAPI.readDocument({ id: controller.id, uri: controller.uri, grantId });
     } catch {
-      unsubscribe();
-      setNotice('无法监控文件变化；保存前仍会复核磁盘版本。');
+      if (!isCurrent()) return;
+      const gone = await editorAPI
+        .stat({ uri: controller.uri, grantId })
+        .then((stamp) => !stamp.exists)
+        .catch(() => false);
+      showToast(gone ? DELETED_NOTICE : '无法读取磁盘上的最新内容；保存前会再次核对。');
+      return;
     }
+    if (!isCurrent()) return;
+
+    const decision = decideExternalChange({
+      dirty: controller.dirty,
+      knownText: controller.savedValue,
+      currentText: snapshot.text
+    });
+    if (decision.kind === 'ignore') return;
+    if (decision.kind === 'notify') {
+      showToast(decision.message);
+      return;
+    }
+    controller.reloadFromDisk(snapshot.text, snapshot.disk, snapshot.meta);
   };
 
   const openFile = async (): Promise<void> => {
     try {
       const selection = await editorAPI.chooseFile();
       if (!selection) return;
+      closeDiffSession();
       setRoot({ uri: selection.uri, grantId: selection.grantId, kind: 'file' });
       await openDocument(selection.uri, selection.grantId);
     } catch (error) {
@@ -122,6 +249,7 @@ export function App(): JSX.Element {
       const selection = await editorAPI.chooseFolder();
       if (!selection) return;
       // 目录内容由 ExplorerPane 自己读取，这里只切根。
+      closeDiffSession();
       setRoot({ uri: selection.uri, grantId: selection.grantId, kind: 'directory' });
     } catch (error) {
       setNotice(errorMessage(error, '打开文件夹失败'));
@@ -155,10 +283,7 @@ export function App(): JSX.Element {
       if (outcome.state === 'committed') {
         const identityChanged = target.uri !== document.uri;
         if (identityChanged) {
-          const subscription = watchSubscriptions.get(document.id);
-          subscription?.unsubscribe();
-          if (subscription) void editorAPI.unwatch(subscription.watchId).catch(() => undefined);
-          watchSubscriptions.delete(document.id);
+          documentWatchManager.close(document.id);
           registry.migrateIdentity(document, target.uri);
         }
         document.acknowledgeSave(outcome.capturedRev, snapshot.text, outcome.actualDisk, snapshot.meta, target.uri);
@@ -166,6 +291,8 @@ export function App(): JSX.Element {
         if (identityChanged) await watchDocument(document, target.grantId);
         setActiveUri(target.uri);
         if (outcome.durability === 'limited') setNotice('文件已写入，但目录耐久性未能确认。');
+        // 保存会改变工作区状态，顺手刷新一次，面板与状态栏不必等用户手动点刷新。
+        git.refresh();
       } else if (outcome.state === 'commit-unknown') {
         setNotice('保存完成状态未知。请检查磁盘文件后再决定是否重试，系统不会自动覆盖。');
       } else {
@@ -204,6 +331,16 @@ export function App(): JSX.Element {
     }
   };
 
+  // 失焦自动保存：主流编辑器的默认行为，省掉「改完忘了存 → Git 面板看不到改动」。
+  // 只存 dirty 的文档；失败照常走 notice，不静默吞掉。
+  const autoSaveOnBlur = async (document: DocumentController): Promise<void> => {
+    if (preferences.autoSave !== 'onBlur') return;
+    if (!document.dirty || document.saving) return;
+    const grantId = documentGrants.get(document.id) ?? root?.grantId;
+    if (!grantId) return;
+    await persist(document, { uri: document.uri, grantId, expectedDisk: document.diskStamp });
+  };
+
   const handleOpenFile = async (entry: DirectoryEntry): Promise<void> => {
     if (!root || entry.type !== 'file') return;
     try {
@@ -226,10 +363,7 @@ export function App(): JSX.Element {
 
     // migrateIdentity 只换 map 的键，controller 自身的 uri 必须同步，否则 activeUri 查不到它。
     document.uri = toUri;
-    const subscription = watchSubscriptions.get(document.id);
-    subscription?.unsubscribe();
-    if (subscription) void editorAPI.unwatch(subscription.watchId).catch(() => undefined);
-    watchSubscriptions.delete(document.id);
+    documentWatchManager.close(document.id);
     const grantId = documentGrants.get(document.id);
     if (grantId) await watchDocument(document, grantId);
     setActiveUri(toUri);
@@ -243,12 +377,17 @@ export function App(): JSX.Element {
     if (closing.length === 0) return;
 
     for (const document of closing) {
-      const subscription = watchSubscriptions.get(document.id);
-      subscription?.unsubscribe();
-      if (subscription) void editorAPI.unwatch(subscription.watchId).catch(() => undefined);
-      watchSubscriptions.delete(document.id);
+      documentWatchManager.close(document.id);
       documentGrants.delete(document.id);
       registry.close(document.uri);
+    }
+
+    // 会话的「改动后」就是这份真实文档：文档关掉，会话也随之结束，否则会留下孤儿页签。
+    if (diffSession && closing.some((document) => document.uri === diffSession.modifiedUri)) {
+      diffSessionNonce.current += 1;
+      setDiffSession(undefined);
+      setDiffWorkspaceStatus('idle');
+      setDiffWorkspaceError(undefined);
     }
 
     const remaining = registry.all();
@@ -258,14 +397,34 @@ export function App(): JSX.Element {
     }
   };
 
-  const requestCloseTab = (uri: string): void => {
+  const closeOwnedSessionDocument = (session: DiffSession): void => {
+    const document = registry.get(session.modifiedUri);
+    if (!document || !shouldCloseSessionDocument(session.documentOwnership, document.dirty)) return;
+    closeDocuments((candidate) => candidate === document);
+  };
+
+  // 关掉会话里的任一侧都等于结束整个会话，所以「改动后」那份真实文档同样要过未保存检查：
+  // 不能因为点的是「改动前」就把右侧的修改静默丢掉。
+  const sessionTabTarget = (uri: string): DocumentController | undefined => {
     const document = registry.get(uri);
-    if (!document) return;
+    if (document || !diffSession) return document;
+    const inSession = uri === diffSession.originalUri || uri === diffSession.modifiedUri;
+    return inSession ? registry.get(diffSession.modifiedUri) : undefined;
+  };
+
+  const requestCloseTab = (uri: string): void => {
+    const guarded = sessionTabTarget(uri);
     // 有未保存修改时不能静默丢弃，先让用户确认。
-    if (document.dirty) {
-      setClosingDirty(uri);
+    if (guarded?.dirty) {
+      setClosingDirty(guarded.uri);
       return;
     }
+    // 快照页签不对应任何文档：关掉它就等于结束整个会话，两个页签一起消失。
+    if (diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri)) {
+      closeDiffSession();
+      return;
+    }
+    if (!guarded) return;
     closeDocuments((candidate) => candidate.uri === uri);
   };
 
@@ -291,38 +450,440 @@ export function App(): JSX.Element {
     }
   };
 
+  // 集成终端只接受「用户已授权目录」作为 cwd；Git 面板要执行的 git config --global
+  // 与 git init 都在这个目录里跑，所以直接用打开的文件夹，不用仓库根（可能在其上层）。
+  const openTerminalAt = (directoryUri: string): void => {
+    terminalNonce.current += 1;
+    setTerminalRequest({ cwd: directoryUri, nonce: terminalNonce.current });
+  };
+
+  // 写操作要单独授权：主进程会弹一次系统对话框，用户同意后才补发 write 授权。
+  const ensureGitWriteGrant = async (): Promise<string | undefined> => {
+    if (!gitRoot) return undefined;
+    if (gitWriteGrantId) return gitWriteGrantId;
+    try {
+      const result = await editorAPI.gitRequestWriteGrant({ rootUri: gitRoot.uri, grantId: gitRoot.grantId });
+      if (!result.grantId) {
+        setNotice('已取消：暂存与提交需要写入授权。');
+        return undefined;
+      }
+      setGitWriteGrantId(result.grantId);
+      return result.grantId;
+    } catch (error) {
+      setNotice(errorMessage(error, '申请写入授权失败'));
+      return undefined;
+    }
+  };
+
+  // 暂存与提交前先把仓库内的未保存文档落盘：否则 git 收进索引的是磁盘上的旧内容，
+  // 用户会以为刚改的代码进了这次提交。任何一份保存失败就整体中止，绝不提交半新半旧的快照。
+  const saveDirtyDocuments = async (): Promise<boolean> => {
+    const base = git.status?.repoRoot ?? gitRoot?.uri;
+    if (!base) return true;
+    for (const document of registry.all()) {
+      if (!document.dirty || !isSameOrInside(base, document.uri)) continue;
+      const grantId = documentGrants.get(document.id) ?? root?.grantId;
+      if (!grantId) {
+        setNotice(`「${fileName(document.uri)}」未保存且缺少写入授权，已取消操作。`);
+        return false;
+      }
+      await persist(document, { uri: document.uri, grantId, expectedDisk: document.diskStamp });
+      // persist 把失败原因写成提示而不是抛出，这里用 dirty 是否清除来判断是否真的写成功。
+      if (document.dirty) return false;
+    }
+    return true;
+  };
+
+  // 所有写操作的唯一入口：串行化 + 一次授权 + 统一报错 + 统一刷新。
+  // 各调用点只描述「做什么」，不再各自重复授权与忙碌判断（否则四处都要抄一遍，改一处漏三处）。
+  // 用 ref 而不是 state 做闸门：同一帧内的连点看到的是旧 state，挡不住第二个请求。
+  const runGitWrite = async <T,>(
+    action: (request: GitRootRequest) => Promise<T>,
+    failure: string
+  ): Promise<T | undefined> => {
+    if (gitBusyRef.current || !gitRoot) return undefined;
+    gitBusyRef.current = true;
+    setGitBusy(true);
+    try {
+      const grantId = await ensureGitWriteGrant();
+      if (!grantId) return undefined;
+      const result = await action({ rootUri: gitRoot.uri, grantId });
+      git.refresh();
+      return result;
+    } catch (error) {
+      setNotice(errorMessage(error, failure));
+      return undefined;
+    } finally {
+      gitBusyRef.current = false;
+      setGitBusy(false);
+    }
+  };
+
+  const stagePaths = (paths: string[]): void => {
+    void (async () => {
+      if (!(await saveDirtyDocuments())) return;
+      await runGitWrite((request) => editorAPI.gitStage({ ...request, paths }), '暂存失败');
+    })();
+  };
+
+  const unstagePaths = (paths: string[]): void => {
+    void runGitWrite(async (root) => {
+      await editorAPI.gitUnstage({ ...root, paths });
+      // 主动取消暂存 = 要把文件排除在本次提交外，关掉「全部暂存」免得提交时又加回来。
+      setStageAllOnCommit(false);
+    }, '取消暂存失败');
+  };
+
+  // 撤回是破坏性操作：先弹确认框（由下面的 ConfirmDialog 承接），确认后才真正执行。
+  // 行级与分组级共用同一条路：分组只是把多个路径一次传进来。
+  // 不先保存未保存文档——撤回的语义就是丢弃工作区内容，先保存再丢弃没有意义。
+  const discardPaths = (paths: string[]): void => {
+    void runGitWrite((request) => editorAPI.gitDiscard({ ...request, paths }), '撤回改动失败');
+  };
+
+  const commitChanges = async (message: string): Promise<boolean> => {
+    if (!(await saveDirtyDocuments())) return false;
+    const result = await runGitWrite(
+      (root) => editorAPI.gitCommit({ ...root, message, stageAll: stageAllOnCommit }),
+      '提交失败'
+    );
+    if (!result) return false;
+    setNotice(`已提交 ${result.hash.slice(0, 7)}`);
+    return true;
+  };
+
+  // 点开一个改动文件：左侧「改动前」永远是只读快照；右侧「改动后」在未暂存时
+  // 直接打开磁盘上的这份文件，于是继续编辑、保存、外部变更监控全部复用既有链路。
+  const loadDiff = async (path: string, staged: boolean): Promise<void> => {
+    if (!gitRoot || !root) return;
+    const previousSession = diffSession;
+    if (previousSession) closeOwnedSessionDocument(previousSession);
+    const requestId = ++diffSessionNonce.current;
+    const base = git.status?.repoRoot ?? gitRoot.uri;
+    const fileUri = `${base}/${path}`;
+    const originalUri = diffTabUri('original', path);
+    const changeKind: GitChangeKind | undefined = git.status?.changes.find(
+      (change) => change.path === path && change.staged === staged
+    )?.kind;
+
+    setDiffSession(undefined);
+    setDiffWorkspaceStatus('loading');
+    setDiffWorkspacePath(path);
+    setDiffWorkspaceError(undefined);
+    setDiffTarget(undefined);
+
+    try {
+      const diff = await editorAPI.gitFileDiff({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, path, staged });
+      if (diffSessionNonce.current !== requestId) return;
+
+      let modifiedUri = diffTabUri('modified', path);
+      let editable = false;
+      let documentOwnership: DiffSession['documentOwnership'] = 'none';
+      if (!staged && diff.editable) {
+        try {
+          let document = registry.get(fileUri);
+          if (document) {
+            documentOwnership = 'reused';
+          } else {
+            const result = await editorAPI.readDocument({ id: crypto.randomUUID(), uri: fileUri, grantId: root.grantId });
+            if (diffSessionNonce.current !== requestId) return;
+            const concurrentlyOpened = registry.get(fileUri);
+            if (concurrentlyOpened) {
+              document = concurrentlyOpened;
+              documentOwnership = 'reused';
+            } else {
+              document = registry.open(result);
+              documentOwnership = 'session';
+            }
+          }
+          modifiedUri = fileUri;
+          editable = true;
+          documentGrants.set(document.id, root.grantId);
+          setDocuments(registry.all());
+          void watchDocument(document, root.grantId);
+        } catch {
+          // 无法读取工作区实体时保留双栏，并显示不可用状态，不以 Git 快照冒充可编辑文件。
+        }
+      }
+
+      if (diffSessionNonce.current !== requestId) {
+        if (documentOwnership === 'session') {
+          closeOwnedSessionDocument({
+            path,
+            staged,
+            title: fileName(path),
+            originalUri,
+            modifiedUri: fileUri,
+            diff,
+            editable: true,
+            documentOwnership,
+            requestId
+          });
+        }
+        return;
+      }
+      const session: DiffSession = {
+        path,
+        staged,
+        changeKind,
+        title: fileName(path),
+        originalUri,
+        modifiedUri,
+        diff,
+        editable,
+        documentOwnership,
+        requestId
+      };
+      setDiffSession(session);
+      setDiffWorkspaceStatus('ready');
+      setDiffWorkspacePath(path);
+      setActiveUri(editable ? fileUri : originalUri);
+      if (diff.truncated) setNotice('改动内容过长，已截断显示。');
+    } catch (error) {
+      if (diffSessionNonce.current !== requestId) return;
+      setDiffSession(undefined);
+      setDiffWorkspaceStatus('error');
+      setDiffWorkspaceError(errorMessage(error, '打开改动失败'));
+    }
+  };
+
+  // 提交图里点开某个提交的文件：两侧都是历史快照，只读，与工作区差异走同一套双栏。
+  const openCommitFileDiff = async (hash: string, path: string): Promise<void> => {
+    if (!gitRoot) return;
+    const previousSession = diffSession;
+    if (previousSession) closeOwnedSessionDocument(previousSession);
+    const requestId = ++diffSessionNonce.current;
+
+    setDiffSession(undefined);
+    setDiffWorkspaceStatus('loading');
+    setDiffWorkspacePath(path);
+    setDiffWorkspaceError(undefined);
+    setDiffTarget(undefined);
+
+    try {
+      const diff = await editorAPI.gitCommitFileSides({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, hash, path });
+      if (diffSessionNonce.current !== requestId) return;
+      const session = buildCommitDiffSession({ hash, path, diff, requestId });
+      setDiffSession(session);
+      setDiffWorkspaceStatus('ready');
+      setDiffWorkspacePath(path);
+      setActiveUri(session.originalUri);
+      if (diff.truncated) setNotice('改动内容过长，已截断显示。');
+    } catch (error) {
+      if (diffSessionNonce.current !== requestId) return;
+      setDiffSession(undefined);
+      setDiffWorkspaceStatus('error');
+      setDiffWorkspaceError(errorMessage(error, '打开提交改动失败'));
+    }
+  };
+
+  // dirty 工作区文档切换/关闭前复用现有确认框；取消确认时旧 pair 不变。
+  const openDiff = async (path: string, staged: boolean): Promise<void> => {
+    if (!gitRoot || !root) return;
+    if (diffSession && isSameDiffTarget(diffSession, path, staged)) {
+      setDiffTarget(undefined);
+      setDiffWorkspaceStatus('ready');
+      setActiveUri(diffSession.editable ? diffSession.modifiedUri : diffSession.originalUri);
+      return;
+    }
+    const rightDocument = diffSession?.editable ? registry.get(diffSession.modifiedUri) : undefined;
+    if (diffSession && rightDocument && requiresDirtyDiffSwitchConfirmation(diffSession, rightDocument.dirty, path, staged)) {
+      setDiffTarget(undefined);
+      setPendingDiffRequest({ path, staged });
+      setClosingDirty(rightDocument.uri);
+      return;
+    }
+    await loadDiff(path, staged);
+  };
+
+  // 结束会话：只关闭本会话新开的文档；确认丢弃时 allowDirty 才能关闭 dirty 文档。
+  const closeDiffSession = (allowDirty = false): void => {
+    const session = diffSession;
+    diffSessionNonce.current += 1;
+    setDiffSession(undefined);
+    setDiffWorkspaceStatus('idle');
+    setDiffWorkspaceError(undefined);
+    setPendingDiffRequest(undefined);
+    if (session) {
+      const document = registry.get(session.modifiedUri);
+      if (document && session.documentOwnership === 'session' && (allowDirty || !document.dirty)) {
+        closeDocuments((candidate) => candidate === document);
+      }
+    }
+    // 活动 URI 是刚消失的虚拟快照时，把焦点挪回剩下的最后一个真实文档。
+    const closesActiveSnapshot = session
+      ? activeUri === session.originalUri || (activeUri === session.modifiedUri && session.modifiedUri.startsWith('diff://'))
+      : activeUri?.startsWith('diff://') ?? false;
+    if (closesActiveSnapshot) {
+      const remaining = registry.all();
+      setActiveUri(remaining.length > 0 ? remaining[remaining.length - 1].uri : undefined);
+    }
+  };
+
+  // 会话内容会随暂存/取消暂存/保存失效：状态一刷新就重取标色；
+  // 对应条目已经换组（例如刚被暂存）则结束会话，免得页签里留着过期内容。
+  // 历史提交的会话不在工作区变更列表里，天然「查不到」，不能按这条规则收掉。
+  useEffect(() => {
+    const session = diffSession;
+    if (!session || session.commitHash || !gitRoot || !git.status) return undefined;
+    const alive = git.status.changes.some((change) => change.path === session.path && change.staged === session.staged);
+    if (!alive) {
+      if (diffSessionNonce.current === session.requestId) diffSessionNonce.current += 1;
+      setDiffSession(undefined);
+      setDiffWorkspaceStatus('idle');
+      setDiffWorkspaceError(undefined);
+      closeOwnedSessionDocument(session);
+      setActiveUri((current) => {
+        if (current !== session.originalUri && current !== session.modifiedUri) return current;
+        const remaining = registry.all();
+        return remaining.length > 0 ? remaining[remaining.length - 1].uri : undefined;
+      });
+      return undefined;
+    }
+    let cancelled = false;
+    const requestId = session.requestId;
+    void editorAPI
+      .gitFileDiff({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, path: session.path, staged: session.staged })
+      .then((diff) => {
+        if (!cancelled) setDiffSession((current) => (
+          current && isCurrentDiffRequest(current, requestId) ? { ...current, diff } : current
+        ));
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [git.status, gitRoot?.uri, gitRoot?.grantId, diffSession?.originalUri, diffSession?.path, diffSession?.staged]);
+
+  const openCommitDiff = (hash: string): void => {
+    if (!gitRoot || !activePath) return;
+    diffNonce.current += 1;
+    const nonce = diffNonce.current;
+    setDiffTarget({ path: activePath, title: fileName(activePath), subtitle: hash.slice(0, 7) });
+    setDiffText('正在读取提交内容…');
+    setDiffError(undefined);
+    void editorAPI
+      .gitShow({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, path: activePath, hash })
+      .then((result) => {
+        if (nonce !== diffNonce.current) return;
+        setDiffText(result.text.length > 0 ? result.text : '（该提交没有改动这份文件）');
+      })
+      .catch((error: unknown) => {
+        if (nonce !== diffNonce.current) return;
+        setDiffText('');
+        setDiffError(errorMessage(error, '读取提交失败'));
+      });
+  };
+
+  // 当前文件的历史：只在「换文件 / 状态刷新」时拉一次，不做轮询。
+  useEffect(() => {
+    if (!gitRoot || !activePath) {
+      setHistory([]);
+      setHistoryLoading(false);
+      return undefined;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    void editorAPI
+      .gitLog({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, path: activePath, limit: 20 })
+      .then((result) => { if (!cancelled) setHistory(result.commits); })
+      .catch(() => { if (!cancelled) setHistory([]); })
+      .finally(() => { if (!cancelled) setHistoryLoading(false); });
+    return () => { cancelled = true; };
+  }, [gitRoot?.uri, gitRoot?.grantId, activePath, git.status]);
+
+  // 只读快照的 blame 都针对「正在看的那份内容」：暂存查索引，历史提交查那个提交。
+  // 两者都用同一个路径（diffWorkspacePath），只是 source 不同。
+  const repoBase = git.status?.repoRoot ?? gitRoot?.uri;
+  const snapshotBlameUri = useMemo(
+    () => (repoBase && diffWorkspacePath ? absolutePath(repoBase, diffWorkspacePath) : undefined),
+    [repoBase, diffWorkspacePath]
+  );
+
+  // 行内 blame：光标行变化时由编辑器调用；关掉开关就返回 undefined，装饰随之清空。
+  // source 决定读哪份内容：可编辑编辑器取工作区，暂存快照取索引，历史提交取 revision。
+  const blameProvider = useMemo(() => {
+    if (!gitRoot || !preferences.gitBlameInline) return undefined;
+    return async (line: number, source: BlameSource = 'worktree', revision?: string): Promise<GitBlameLine | null> => {
+      const fileUri = source === 'worktree' ? active?.uri : snapshotBlameUri;
+      if (!fileUri) return null;
+      return editorAPI.gitBlame({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, fileUri, line, source, revision });
+    };
+  }, [gitRoot?.uri, gitRoot?.grantId, preferences.gitBlameInline, active?.uri, snapshotBlameUri]);
+
+  // 市场状态（查询、防抖、安装）由 hook 负责，这里只把「选中详情」接上。
+  const market = useExtensionMarket(sidebarView === 'extensions-market');
+  // 安装/取消安装都落到主进程的扩展仓库；失败要如实提示，不静默。
+  const installExtension = (extension: ExtensionSummary): void => {
+    setSelectedExtension(extension);
+    void market
+      .install(extension)
+      .then(() => explainExtension(extension))
+      .catch((error: unknown) => {
+        setNotice(errorMessage(error, '扩展安装失败'));
+      });
+  };
+
+  // 只有真正生效时才提示；需要宿主的情况在详情页以状态说明呈现，
+  // 不再用弹窗制造「安装报错」的错觉。
+  const explainExtension = async (extension: ExtensionSummary): Promise<void> => {
+    const bundle = (await editorAPI.listExtensionBundles()).find((item) => item.id === extension.id);
+    if (!bundle) return;
+    const declarative = bundle.themes.length + bundle.snippets.length + bundle.languages.length;
+    if (declarative > 0) {
+      setNotice(`「${extension.displayName}」已安装并生效，重启后依然可用。`);
+    }
+  };
+  const uninstallExtension = (id: string): void => {
+    setSidebarView('extensions-market');
+    void market.uninstall(id).catch((error: unknown) => {
+      setNotice(errorMessage(error, '取消安装失败'));
+    });
+  };
+
+  // 活动栏各入口共用同一套开关语义：点未激活项 = 打开，点当前项 = 收起。
+  // 不再单独放一个「收起侧栏」按钮，避免同一能力有两个入口。
+  const showSidebarView = (view: SidebarView): void => {
+    const alreadyOpen = !sidebarCollapsed && sidebarView === view;
+    setSidebarView(view);
+    setSidebarCollapsed(alreadyOpen);
+  };
+
   const activityItems: ActivityItem[] = [
-    {
-      id: 'toggle',
-      label: sidebarCollapsed ? '展开侧边栏' : '收起侧边栏',
-      icon: <IconPanel />,
-      active: !sidebarCollapsed,
-      onSelect: () => setSidebarCollapsed((current) => !current)
-    },
     {
       id: 'search',
       label: '搜索',
       icon: <IconSearch />,
       active: sidebarView === 'search' && !sidebarCollapsed,
-      onSelect: () => {
-        setSidebarView('search');
-        setSidebarCollapsed(false);
-      }
+      onSelect: () => showSidebarView('search')
+    },
+    {
+      id: 'git',
+      label: '源代码管理',
+      icon: <IconSourceControl />,
+      active: sidebarView === 'git' && !sidebarCollapsed,
+      // 徽标是未提交文件数：有改动时才出现，避免常驻噪音。
+      badge: changeCount(git.status),
+      onSelect: () => showSidebarView('git')
     },
     {
       id: 'files',
       label: '资源管理器',
       icon: <IconFiles />,
       active: sidebarView === 'files' && !sidebarCollapsed,
-      onSelect: () => {
-        setSidebarView('files');
-        setSidebarCollapsed(false);
-      }
+      onSelect: () => showSidebarView('files')
     }
   ];
 
   // 设置入口固定在活动栏左下角；菜单锚在这个按钮的位置上。
+  // 活动栏只保留「插件市场」一个入口：已安装插件没有独立功能面板，
+  // 再挂一个同款图标既重复又没有额外功能。
   const footerItems: ActivityItem[] = [
+    {
+      id: 'extensions-market',
+      label: '插件市场',
+      icon: <IconExtensions />,
+      active: sidebarView === 'extensions-market' && !sidebarCollapsed,
+      onSelect: () => showSidebarView('extensions-market')
+    },
     {
       id: 'settings',
       label: '设置',
@@ -351,6 +912,16 @@ export function App(): JSX.Element {
     }
   ];
 
+  const tabItems = useMemo(() => buildTabs(documents, diffSession), [documents, diffSession]);
+  const showDiffWorkspace = diffWorkspaceStatus !== 'idle';
+  const mainMode = mainLayoutMode(Boolean(selectedExtension), showDiffWorkspace && !diffTarget);
+  const mainLayoutStyle = mainMode === 'details'
+    ? styles.mainDetails
+    : mainMode === 'diff-workspace' ? styles.mainDiffWorkspace : undefined;
+  const closesReusedDiffDocument = Boolean(
+    closingDirty && diffSession?.modifiedUri === closingDirty && diffSession.documentOwnership !== 'session'
+  );
+
   return (
     <div {...stylex.props(styles.root)}>
       <Toolbar
@@ -367,7 +938,21 @@ export function App(): JSX.Element {
           onCollapsedChange={setSidebarCollapsed}
           left={(
             <aside {...stylex.props(styles.sidebar)}>
-              {sidebarView === 'search' ? (
+              {sidebarView === 'extensions-market' ? (
+                <ExtensionsPanel
+                  extensions={market.results}
+                  installed={market.installed}
+                  query={market.query}
+                  status={market.status}
+                  pendingId={market.pendingId}
+                  statusById={market.statusById}
+                  errorMessage={market.error}
+                  selectedId={selectedExtension?.id}
+                  onQueryChange={market.setQuery}
+                  onInstall={installExtension}
+                  onSelect={setSelectedExtension}
+                />
+              ) : sidebarView === 'search' ? (
                 root?.kind === 'directory' ? (
                   <SearchPanel
                     rootUri={root.uri}
@@ -377,14 +962,44 @@ export function App(): JSX.Element {
                 ) : (
                   <p {...stylex.props(styles.sidebarHint)}>请先打开一个文件夹</p>
                 )
+              ) : sidebarView === 'git' ? (
+                <GitPanel
+                  rootUri={gitRoot?.uri}
+                  status={git.status}
+                  error={git.error}
+                  loading={git.loading}
+                  activePath={activePath}
+                  history={history}
+                  historyLoading={historyLoading}
+                  blameInline={preferences.gitBlameInline}
+                  busy={gitBusy}
+                  stageAllOnCommit={stageAllOnCommit}
+                  onToggleStageAll={setStageAllOnCommit}
+                  onRefresh={git.refresh}
+                  onOpenDiff={(path, staged) => void openDiff(path, staged)}
+                  onOpenCommitFile={(hash, path) => void openCommitFileDiff(hash, path)}
+                  refreshKey={gitRefreshKey}
+                  root={gitRoot}
+                  onStage={stagePaths}
+                  onUnstage={unstagePaths}
+                  onDiscard={(path) => setDiscardingPaths([path])}
+                  onDiscardAll={(paths) => setDiscardingPaths(paths)}
+                  onCommit={commitChanges}
+                  onOpenCommit={openCommitDiff}
+                  onOpenTerminal={() => { if (gitRoot) openTerminalAt(gitRoot.uri); }}
+                  onToggleBlame={(value) => updatePreferences({ ...preferences, gitBlameInline: value })}
+                  onReveal={(path) => {
+                    if (!gitRoot) return;
+                    void editorAPI
+                      .gitReveal({ rootUri: gitRoot.uri, grantId: gitRoot.grantId, path })
+                      .catch((error: unknown) => setNotice(errorMessage(error, '无法在 Finder 中显示')));
+                  }}
+                />
               ) : (
                 <ExplorerPane
                   root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
                   onOpenFile={(entry) => void handleOpenFile(entry)}
-                  onOpenTerminal={(directoryUri) => {
-                    terminalNonce.current += 1;
-                    setTerminalRequest({ cwd: directoryUri, nonce: terminalNonce.current });
-                  }}
+                  onOpenTerminal={openTerminalAt}
                   onEntryMoved={(from, to) => void handleEntryMoved(from, to)}
                   onEntryRemoved={handleEntryRemoved}
                   canRemoveEntry={canRemoveEntry}
@@ -394,37 +1009,125 @@ export function App(): JSX.Element {
             </aside>
           )}
           right={(
-            <main {...stylex.props(styles.main)}>
-              <Tabs
-                documents={documents}
-                activeUri={activeUri}
-                onSelect={setActiveUri}
-                onClose={requestCloseTab}
-              />
-              <EditorPane document={active} reveal={reveal} preferences={preferences} />
-              <TerminalPanel
-                root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
-                request={terminalRequest}
-                fontSize={preferences.fontSize}
-                onClose={() => setTerminalRequest(undefined)}
-                onNotice={setNotice}
-              />
+            <main {...stylex.props(styles.main, mainLayoutStyle)}>
+              {selectedExtension ? (
+                <ExtensionDetails
+                  extension={selectedExtension}
+                  installed={market.installed.some((item) => item.id === selectedExtension.id)}
+                  pending={market.pendingId === selectedExtension.id}
+                  status={market.statusById[selectedExtension.id]}
+                  onInstall={() => installExtension(selectedExtension)}
+                  onUninstall={() => uninstallExtension(selectedExtension.id)}
+                  onClose={() => setSelectedExtension(undefined)}
+                />
+              ) : (
+                <>
+                  {showDiffWorkspace && !diffTarget ? (
+                    <DiffWorkspace
+                      session={diffSession}
+                      status={diffWorkspaceStatus}
+                      path={diffWorkspacePath}
+                      title={fileName(diffWorkspacePath)}
+                      error={diffWorkspaceError}
+                      document={diffSession?.editable ? registry.get(diffSession.modifiedUri) : undefined}
+                      preferences={preferences}
+                      blame={blameProvider}
+                      onEditorBlur={(document) => void autoSaveOnBlur(document)}
+                      onClose={() => {
+                        if (diffSession) requestCloseTab(diffSession.originalUri);
+                        else closeDiffSession();
+                      }}
+                    />
+                  ) : (
+                    <>
+                      <Tabs
+                        items={tabItems}
+                        activeUri={activeUri}
+                        onSelect={(uri) => {
+                          setDiffTarget(undefined);
+                          setActiveUri(uri);
+                          setDiffWorkspaceStatus(
+                            diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri)
+                              ? 'ready'
+                              : 'idle'
+                          );
+                        }}
+                        onClose={requestCloseTab}
+                      />
+                      {diffTarget ? (
+                        <DiffPane
+                          title={diffTarget.title}
+                          subtitle={diffTarget.subtitle}
+                          text={diffError ? `读取失败：${diffError}` : diffText}
+                          fontSize={preferences.fontSize}
+                          revealFirstHunk={diffTarget.reveal}
+                          onClose={() => { setDiffTarget(undefined); setDiffError(undefined); }}
+                        />
+                      ) : (
+                        <EditorPane
+                          document={active}
+                          reveal={reveal}
+                          preferences={preferences}
+                          blame={blameProvider}
+                          onBlur={(document) => void autoSaveOnBlur(document)}
+                        />
+                      )}
+                    </>
+                  )}
+                  <TerminalPanel
+                    root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
+                    request={terminalRequest}
+                    fontSize={preferences.fontSize}
+                    onClose={() => setTerminalRequest(undefined)}
+                    onNotice={setNotice}
+                  />
+                </>
+              )}
             </main>
           )}
         />
       </div>
-      <StatusBar document={active} />
+      <StatusBar document={active} git={git.status} onOpenGit={() => showSidebarView('git')} />
+      <StatusToast toast={toast} onDismiss={() => setToast(undefined)} />
+      <ConfirmDialog
+        open={discardingPaths !== undefined}
+        title="撤回改动"
+        message={discardingPaths && discardingPaths.length > 1
+          ? `这 ${discardingPaths.length} 个文件的改动会被丢弃，回到上一次提交的内容。此操作不可撤销。`
+          : `「${fileName(discardingPaths?.[0] ?? '')}」的改动会被丢弃，回到上一次提交的内容。此操作不可撤销。`}
+        confirmLabel="撤回改动"
+        onConfirm={() => {
+          const paths = discardingPaths;
+          setDiscardingPaths(undefined);
+          if (paths && paths.length > 0) discardPaths(paths);
+        }}
+        onCancel={() => setDiscardingPaths(undefined)}
+      />
       <ConfirmDialog
         open={closingDirty !== undefined}
         title="关闭文件"
-        message={`「${closingDirty?.split(/[\\/]/).pop() ?? ''}」有未保存修改，关闭后将丢失。确定关闭吗？`}
+        message={closesReusedDiffDocument
+          ? `「${closingDirty?.split(/[\\/]/).pop() ?? ''}」有未保存修改。关闭差异工作区后，该文档会保留在普通标签中。`
+          : `「${closingDirty?.split(/[\\/]/).pop() ?? ''}」有未保存修改，关闭后将丢失。确定关闭吗？`}
         confirmLabel="关闭"
         onConfirm={() => {
           const uri = closingDirty;
+          const queuedDiff = pendingDiffRequest;
           setClosingDirty(undefined);
-          if (uri) closeDocuments((document) => document.uri === uri);
+          setPendingDiffRequest(undefined);
+          if (!uri) return;
+          // 会话里的文件关掉即结束整个 pair；明确确认后允许关闭会话新开的 dirty 文档。
+          if (diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri)) {
+            closeDiffSession(true);
+          } else {
+            closeDocuments((document) => document.uri === uri);
+          }
+          if (queuedDiff) void loadDiff(queuedDiff.path, queuedDiff.staged);
         }}
-        onCancel={() => setClosingDirty(undefined)}
+        onCancel={() => {
+          setClosingDirty(undefined);
+          setPendingDiffRequest(undefined);
+        }}
       />
       <AccessibleDialog
         open={notice !== undefined}

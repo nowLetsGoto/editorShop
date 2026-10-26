@@ -1,0 +1,122 @@
+import { createHash } from 'node:crypto';
+import { get } from 'node:https';
+import {
+  isValidExtensionId,
+  isValidVersion,
+  listBundles,
+  listInstalled,
+  removeInstalled,
+  saveInstalled,
+  type InstalledRecord
+} from './extension-store';
+import { readDeclarativeBundle } from './manifest';
+import { readZipEntries } from './zip';
+
+// 安装 = 从公共 Open VSX 下载 VSIX 并保存到 userData/extensions。
+// 不解包、不执行扩展代码；卸载只删除本应用仓库内的包与记录。
+const ALLOWED_HOSTS = new Set(['open-vsx.org', 'openvsx.eclipsecontent.org']);
+const REQUEST_TIMEOUT_MS = 30_000;
+const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+const MAX_REDIRECTS = 3;
+
+export interface InstallRequest {
+  id: string;
+  displayName: string;
+  publisher: string;
+  version: string;
+  description: string;
+  downloadUrl: string;
+}
+
+export function isAllowedDownloadUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && ALLOWED_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+export async function installExtension(request: InstallRequest): Promise<InstalledRecord> {
+  if (!isValidExtensionId(request.id) || !isValidVersion(request.version)) {
+    throw new Error('扩展标识或版本无效');
+  }
+  if (!isAllowedDownloadUrl(request.downloadUrl)) {
+    throw new Error('扩展下载地址不在允许的市场域名内');
+  }
+
+  const content = await download(request.downloadUrl);
+  // 解包只提取声明式资源（主题/片段/语言），不执行任何插件代码。
+  const entries = readZipEntries(content);
+  const bundle = readDeclarativeBundle(request.id, entries);
+  const record: InstalledRecord = {
+    id: request.id,
+    displayName: request.displayName.slice(0, 200),
+    publisher: request.publisher.slice(0, 100),
+    version: request.version,
+    description: request.description.slice(0, 500),
+    installedAt: Date.now(),
+    bytes: content.length,
+    sha256: createHash('sha256').update(content).digest('hex')
+  };
+
+  await saveInstalled(record, bundle, entries);
+  return record;
+}
+
+export async function uninstallExtension(id: string): Promise<void> {
+  if (!isValidExtensionId(id)) throw new Error('扩展标识无效');
+  await removeInstalled(id);
+}
+
+export { listBundles, listInstalled };
+
+function download(url: string, redirects = 0): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    const target = new URL(url);
+    const req = get(
+      { host: target.hostname, path: `${target.pathname}${target.search}`, headers: { 'user-agent': 'AgentAtlas/0.1' } },
+      (response) => {
+        const status = response.statusCode ?? 0;
+
+        if (status >= 300 && status < 400) {
+          const location = response.headers.location;
+          response.resume();
+          if (!location || redirects >= MAX_REDIRECTS) {
+            reject(new Error('扩展下载重定向异常'));
+            return;
+          }
+          // 逐跳校验：只允许白名单主机，避免被引到任意地址。
+          const next = new URL(location, target).toString();
+          if (!isAllowedDownloadUrl(next)) {
+            reject(new Error('扩展下载被重定向到非白名单地址'));
+            return;
+          }
+          resolve(download(next, redirects + 1));
+          return;
+        }
+
+        if (status !== 200) {
+          response.resume();
+          reject(new Error(status === 404 ? '扩展包不存在' : `扩展下载失败（${status}）`));
+          return;
+        }
+
+        let size = 0;
+        const chunks: Buffer[] = [];
+        response.on('data', (chunk: Buffer) => {
+          size += chunk.length;
+          if (size > MAX_PACKAGE_BYTES) {
+            req.destroy(new Error('扩展包超过 50MB 上限'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        response.on('end', () => resolve(Buffer.concat(chunks)));
+      }
+    );
+
+    req.setTimeout(REQUEST_TIMEOUT_MS, () => req.destroy(new Error('扩展下载超时')));
+    req.on('error', reject);
+  });
+}

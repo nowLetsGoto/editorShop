@@ -4,8 +4,35 @@ import type {
   CopyEntryPathRequest,
   DirectoryPage,
   EntryRef,
+  ExtensionInstallRequest,
+  ExtensionSearchRequest,
+  ExtensionSearchResult,
+  DeclarativeBundle,
+  InstalledExtensionDto,
   ExternalChange,
   FolderSelection,
+  GitBlameLine,
+  GitBlameRequest,
+  GitCommitFileSidesRequest,
+  GitCommitFilesRequest,
+  GitCommitFilesResult,
+  GitCommitRequest,
+  GitCommitResult,
+  GitDiffRequest,
+  GitDiffResult,
+  GitFileDiff,
+  GitFileDiffRequest,
+  GitGraphRequest,
+  GitGraphResult,
+  GitLogRequest,
+  GitLogResult,
+  GitPathsRequest,
+  GitRevealRequest,
+  GitRootRequest,
+  GitShowRequest,
+  GitStatus,
+  GitWriteGrantRequest,
+  GitWriteGrantResult,
   OpenSelection,
   Preferences,
   RenameEntryRequest,
@@ -40,6 +67,28 @@ export interface RendererEditorAPI {
   readPreferences(): Promise<Preferences>;
   writePreferences(preferences: Preferences): Promise<void>;
   readClipboardText(): Promise<ClipboardText>;
+  writeClipboardText(payload: ClipboardText): Promise<void>;
+  searchExtensions(payload: ExtensionSearchRequest): Promise<ExtensionSearchResult>;
+  listInstalledExtensions(): Promise<InstalledExtensionDto[]>;
+  readExtensionIcon(url: string): Promise<{ dataUrl?: string }>;
+  listExtensionBundles(): Promise<DeclarativeBundle[]>;
+  installExtension(payload: ExtensionInstallRequest): Promise<InstalledExtensionDto>;
+  uninstallExtension(id: string): Promise<void>;
+  gitStatus(payload: GitRootRequest): Promise<GitStatus>;
+  gitDiff(payload: GitDiffRequest): Promise<GitDiffResult>;
+  gitFileDiff(payload: GitFileDiffRequest): Promise<GitFileDiff>;
+  gitLog(payload: GitLogRequest): Promise<GitLogResult>;
+  gitBlame(payload: GitBlameRequest): Promise<GitBlameLine | null>;
+  gitShow(payload: GitShowRequest): Promise<GitDiffResult>;
+  gitGraph(payload: GitGraphRequest): Promise<GitGraphResult>;
+  gitCommitFiles(payload: GitCommitFilesRequest): Promise<GitCommitFilesResult>;
+  gitCommitFileSides(payload: GitCommitFileSidesRequest): Promise<GitFileDiff>;
+  gitReveal(payload: GitRevealRequest): Promise<void>;
+  gitStage(payload: GitPathsRequest): Promise<void>;
+  gitUnstage(payload: GitPathsRequest): Promise<void>;
+  gitDiscard(payload: GitPathsRequest): Promise<void>;
+  gitCommit(payload: GitCommitRequest): Promise<GitCommitResult>;
+  gitRequestWriteGrant(payload: GitWriteGrantRequest): Promise<GitWriteGrantResult>;
   createTerminal(payload: TerminalCreateRequest): Promise<TerminalCreateResult>;
   writeTerminal(payload: TerminalWriteRequest): Promise<void>;
   resizeTerminal(payload: TerminalResizeRequest): Promise<void>;

@@ -89,6 +89,38 @@ export function SettingsDialog({ open, preferences, onChange, onClose }: {
               {TAB_SIZES.map((size) => <option key={size} value={size}>{size} 空格</option>)}
             </select>
           </div>
+
+          <div {...stylex.props(styles.settingsField)}>
+            <div {...stylex.props(styles.settingsFieldText)}>
+              <label htmlFor="setting-git-blame" {...stylex.props(styles.settingsFieldTitle)}>行内 Git blame</label>
+              <span {...stylex.props(styles.settingsFieldHint)}>
+                在光标所在行尾显示最近一次改动的作者、时间与提交号；只在打开仓库内的文件时生效
+              </span>
+            </div>
+            <input
+              id="setting-git-blame"
+              type="checkbox"
+              {...stylex.props(styles.settingsCheckbox)}
+              checked={preferences.gitBlameInline}
+              onChange={(event) => onChange({ ...preferences, gitBlameInline: event.target.checked })}
+            />
+          </div>
+
+          <div {...stylex.props(styles.settingsField)}>
+            <div {...stylex.props(styles.settingsFieldText)}>
+              <label htmlFor="setting-auto-save" {...stylex.props(styles.settingsFieldTitle)}>失焦自动保存</label>
+              <span {...stylex.props(styles.settingsFieldHint)}>
+                编辑器失去焦点（点到侧栏、切到别的区域）时自动写盘，Git 面板随即能看到这个文件的改动
+              </span>
+            </div>
+            <input
+              id="setting-auto-save"
+              type="checkbox"
+              {...stylex.props(styles.settingsCheckbox)}
+              checked={preferences.autoSave === 'onBlur'}
+              onChange={(event) => onChange({ ...preferences, autoSave: event.target.checked ? 'onBlur' : 'off' })}
+            />
+          </div>
         </div>
       </div>
     </AccessibleDialog>

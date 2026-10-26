@@ -7,6 +7,8 @@ export interface ActivityItem {
   label: string;
   icon: ReactNode;
   active: boolean;
+  // 数字徽标（源代码管理用它显示未提交文件数）；0 或 undefined 不渲染。
+  badge?: number;
   // 传入被点的按钮：设置入口要靠它的位置把弹出面板锚在按钮旁边。
   onSelect: (element: HTMLButtonElement) => void;
 }
@@ -22,12 +24,18 @@ export function ActivityBar({ items, footerItems = [] }: {
       key={item.id}
       type="button"
       aria-pressed={item.active}
-      aria-label={item.label}
+      aria-label={item.badge ? `${item.label}（${item.badge} 项改动）` : item.label}
       title={item.label}
       {...stylex.props(styles.activityButton, item.active && styles.activityButtonActive)}
       onClick={(event) => item.onSelect(event.currentTarget)}
     >
       {item.icon}
+      {/* 徽标纯视觉提示，语义已并入 aria-label，避免读屏重复播报。 */}
+      {item.badge ? (
+        <span aria-hidden="true" {...stylex.props(styles.activityBadge)}>
+          {item.badge > 99 ? '99+' : item.badge}
+        </span>
+      ) : null}
     </button>
   );
 

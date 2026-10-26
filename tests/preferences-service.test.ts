@@ -25,7 +25,9 @@ describe('PreferencesService', () => {
       wordWrap: true,
       lineNumbers: false,
       tabSize: 2 as const,
-      theme: 'default' as const
+      theme: 'default' as const,
+      gitBlameInline: false,
+      autoSave: 'onBlur' as const
     };
 
     await service.write(preferences);

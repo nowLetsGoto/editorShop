@@ -65,4 +65,43 @@ describe('DocumentController', () => {
     expect(() => document.applyEdits([{ startUtf16: 0, endUtf16: 0, text: 'x' }])).toThrow('混合换行文档需先明确转换');
     expect(document.dirty).toBe(false);
   });
+
+  it('reloads disk content silently, resets history and stays clean', () => {
+    const document = createDocument();
+    document.applyEdits([{ startUtf16: 3, endUtf16: 3, text: 'd' }]);
+    document.undo();
+    const before = document.currentRevision;
+
+    document.reloadFromDisk('disk version', { ...disk, digest: 'reloaded' }, { ...meta });
+
+    expect(document.value).toBe('disk version');
+    expect(document.dirty).toBe(false);
+    expect(document.diskStamp.digest).toBe('reloaded');
+    expect(document.currentRevision).toBe(before + 1);
+    expect(document.externalRevision).toBe(1);
+
+    // 历史已重置：撤销不会把重载前的内容又翻出来。
+    document.undo();
+    expect(document.value).toBe('disk version');
+  });
+
+  it('only refreshes the disk stamp when reloaded content is unchanged', () => {
+    const document = createDocument();
+    const revision = document.currentRevision;
+
+    document.reloadFromDisk('abc', { ...disk, digest: 'touched' }, { ...meta });
+
+    expect(document.value).toBe('abc');
+    expect(document.currentRevision).toBe(revision);
+    expect(document.externalRevision).toBe(0);
+    expect(document.diskStamp.digest).toBe('touched');
+  });
+
+  it('keeps the disk baseline separate from unsaved edits', () => {
+    const document = createDocument();
+    document.applyEdits([{ startUtf16: 3, endUtf16: 3, text: 'd' }]);
+
+    expect(document.value).toBe('abcd');
+    expect(document.savedValue).toBe('abc');
+  });
 });

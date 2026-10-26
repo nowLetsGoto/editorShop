@@ -8,7 +8,8 @@ export class DocumentController {
   private readonly listeners = new Set<(summary: DocumentSummary) => void>();
   private readonly history: string[] = [];
   private historyIndex = -1;
-  private saving = false;
+  private savingState = false;
+  private externalCount = 0;
 
   constructor(
     readonly id: DocumentId,
@@ -28,8 +29,18 @@ export class DocumentController {
     return this.text;
   }
 
+  /** 文档已知的磁盘基线：用于判断磁盘是否真的变了，不会被用户未保存的编辑干扰。 */
+  get savedValue(): string {
+    return this.savedText;
+  }
+
   get currentRevision(): number {
     return this.revision;
+  }
+
+  /** 外部重载的次数：编辑器据此判断「正文不是用户敲出来的」，只在此时回灌模型。 */
+  get externalRevision(): number {
+    return this.externalCount;
   }
 
   get diskStamp(): DiskStamp {
@@ -42,6 +53,11 @@ export class DocumentController {
 
   get readOnly(): boolean {
     return this.mode === 'protected-readonly';
+  }
+
+  /** 是否正在写盘：自动保存要据此跳过，避免同一份文档并发保存。 */
+  get saving(): boolean {
+    return this.savingState;
   }
 
   summary(): DocumentSummary {
@@ -61,8 +77,8 @@ export class DocumentController {
   }
 
   setSaving(value: boolean): void {
-    if (this.saving === value) return;
-    this.saving = value;
+    if (this.savingState === value) return;
+    this.savingState = value;
     this.emit();
   }
 
@@ -109,6 +125,25 @@ export class DocumentController {
     this.savedMeta = { ...capturedMeta };
     this.disk = { ...disk };
     this.uri = savedUri;
+    this.emit();
+  }
+
+  /**
+   * 磁盘内容在外部被改写后的静默重载：只用于没有未保存修改的文档。
+   * 内容没变时仅刷新磁盘印记，保留撤销历史，避免一次伪事件清空用户的编辑记录。
+   */
+  reloadFromDisk(text: string, disk: DiskStamp, meta: WriteMeta): void {
+    this.disk = { ...disk };
+    this.meta = { ...meta };
+    this.savedMeta = { ...meta };
+    this.savedText = text;
+    if (text !== this.text) {
+      this.text = text;
+      this.revision += 1;
+      this.externalCount += 1;
+      this.history.splice(0, this.history.length, text);
+      this.historyIndex = 0;
+    }
     this.emit();
   }
 
