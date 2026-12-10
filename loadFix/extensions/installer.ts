@@ -18,7 +18,9 @@ import { readZipEntries } from './zip';
 // 不解包、不执行扩展代码；卸载只删除本应用仓库内的包与记录。
 const ALLOWED_HOSTS = new Set(['open-vsx.org', 'openvsx.eclipsecontent.org']);
 const REQUEST_TIMEOUT_MS = 30_000;
-const MAX_PACKAGE_BYTES = 50 * 1024 * 1024;
+// 上限按真实市场体积设定：Java 语言支持 51MB、Claude Code 152MB，
+// 256MB 仍能挡住异常超大包，又不误伤正常扩展。
+const MAX_PACKAGE_BYTES = 256 * 1024 * 1024;
 const MAX_REDIRECTS = 3;
 
 export interface InstallRequest {
@@ -144,7 +146,7 @@ function download(url: string, redirects = 0): Promise<Buffer> {
         response.on('data', (chunk: Buffer) => {
           size += chunk.length;
           if (size > MAX_PACKAGE_BYTES) {
-            req.destroy(new Error('扩展包超过 50MB 上限'));
+            req.destroy(new Error(`扩展包超过 ${MAX_PACKAGE_BYTES / 1024 / 1024}MB 上限`));
             return;
           }
           chunks.push(chunk);

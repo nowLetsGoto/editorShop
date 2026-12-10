@@ -26,6 +26,8 @@ import { ContextMenu, type ContextMenuItem } from './workbench/ContextMenu';
 import { ExplorerPane } from './workbench/ExplorerPane';
 import { ExtensionsPanel } from './workbench/ExtensionsPanel';
 import { ExtensionDetails } from './workbench/ExtensionDetails';
+import { ExtensionConfigPanel } from './workbench/ExtensionConfigPanel';
+import { ExtensionMonogram, monogramTone } from './workbench/ExtensionMonogram';
 import { CommandPalette } from './workbench/CommandPalette';
 import { WebviewPanel, type ExtensionWebview } from './workbench/WebviewPanel';
 import { ExtensionRequestDialog, type PendingExtensionRequest } from './workbench/ExtensionRequestDialog';
@@ -100,7 +102,9 @@ export function App(): JSX.Element {
   const [documents, setDocuments] = useState<DocumentController[]>([]);
   const [activeUri, setActiveUri] = useState<string>();
   const [root, setRoot] = useState<RootSelection>();
-  type SidebarView = 'files' | 'search' | 'extensions-market' | 'git' | `extension:${string}`;
+  type SidebarView = 'files' | 'search' | 'extensions-market' | 'git'
+    | `extension:${string}` // 扩展声明的活动栏容器（树视图）
+    | `extension-config:${string}`; // 已安装扩展的配置抽屉
   const [sidebarView, setSidebarView] = useState<SidebarView>('files');
   const [selectedExtension, setSelectedExtension] = useState<ExtensionSummary>();
   // 待确认「执行扩展代码」的扩展；确认前不会激活。
@@ -171,9 +175,13 @@ export function App(): JSX.Element {
     [root?.uri, root?.grantId, root?.kind]
   );
   const git = useGit(gitRoot);
-  // 扩展设置的数据与写入都在这里：对话框只收 props，保持「不自己发 IPC」的约定。
-  // 打开设置时才拉取，关掉后不再重试——重开时 hook 会自动 reload。
-  const extensionSettings = useExtensionSettings(settingsOpen);
+  // 当前打开的插件配置抽屉：sidebarView 里 `extension-config:<id>` 表示选中了哪个扩展。
+  const configExtensionId = sidebarView.startsWith('extension-config:')
+    ? sidebarView.slice('extension-config:'.length)
+    : undefined;
+  // 扩展设置的数据与写入都在这里：设置对话框与侧栏抽屉共用同一份数据源。
+  // 打开设置（或任一插件抽屉）时才拉取，关掉后不再重试——重开时 hook 会自动 reload。
+  const extensionSettings = useExtensionSettings(settingsOpen || configExtensionId !== undefined);
 
   useEffect(() => {
     setGitWriteGrantId(undefined);
@@ -1250,6 +1258,14 @@ export function App(): JSX.Element {
       icon: <IconExtensions />,
       active: sidebarView === `extension:${container.id}` && !sidebarCollapsed,
       onSelect: () => showSidebarView(`extension:${container.id}`)
+    })),
+    // 已安装插件：每个插件一个入口，点击在侧栏抽屉里展示它的配置。
+    ...market.installed.map((item) => ({
+      id: `extension-config:${item.id}`,
+      label: item.displayName,
+      icon: <ExtensionMonogram name={item.displayName} tone={monogramTone(item.id)} />,
+      active: sidebarView === `extension-config:${item.id}` && !sidebarCollapsed,
+      onSelect: () => showSidebarView(`extension-config:${item.id}`)
     }))
   ];
 
@@ -1330,7 +1346,15 @@ export function App(): JSX.Element {
           onCollapsedChange={setSidebarCollapsed}
           left={(
             <aside {...stylex.props(styles.sidebar)}>
-              {sidebarView === 'extensions-market' ? (
+              {sidebarView.startsWith('extension-config:') ? (
+                <ExtensionConfigPanel
+                  extension={market.installed.find((item) => item.id === configExtensionId)}
+                  section={extensionSettings.sections.find((item) => item.id === configExtensionId)}
+                  loading={extensionSettings.loading}
+                  error={extensionSettings.error}
+                  onUpdate={updateExtensionSetting}
+                />
+              ) : sidebarView === 'extensions-market' ? (
                 <ExtensionsPanel
                   extensions={market.results}
                   installed={market.installed}

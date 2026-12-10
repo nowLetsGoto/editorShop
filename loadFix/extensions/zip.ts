@@ -14,8 +14,10 @@ export interface ZipLimits {
 
 export const DEFAULT_ZIP_LIMITS: ZipLimits = {
   maxEntries: 10_000,
-  maxEntryBytes: 20 * 1024 * 1024,
-  maxTotalBytes: 200 * 1024 * 1024
+  // 单个文件上限：语言服务器 jar 常有 30~60MB，留到 128MB。
+  maxEntryBytes: 128 * 1024 * 1024,
+  // 解压后总量：大扩展（如 Claude Code 152MB 压缩包）解压可达数百 MB，512MB 兜底防炸盘。
+  maxTotalBytes: 512 * 1024 * 1024
 };
 
 export interface ZipEntry {

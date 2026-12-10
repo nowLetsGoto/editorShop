@@ -1562,6 +1562,32 @@ export const styles = stylex.create({
     lineHeight: '14px',
     textAlign: 'center'
   },
+  // 活动栏插件入口：内置图标是 24px SVG，首字母块略小以对齐视觉重量。
+  activityMonogram: {
+    width: '20px',
+    height: '20px',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: '5px',
+    color: '#ffffff',
+    fontSize: '11px',
+    fontWeight: 600,
+    lineHeight: 1
+  },
+  // 与市场占位块同一套颜色：同一插件在列表与活动栏看起来是一只。
+  activityMonogramBlue: { backgroundColor: '#185fa5' },
+  activityMonogramOrange: { backgroundColor: '#ba7517' },
+  activityMonogramPurple: { backgroundColor: '#534ab7' },
+  // 插件配置抽屉：与市场面板同样的内边距，内容超高时自己滚动。
+  extensionConfigPanel: {
+    minWidth: 0,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacing2,
+    padding: tokens.spacing2,
+    overflowY: 'auto'
+  },
   statusGit: {
     display: 'flex',
     alignItems: 'center',
