@@ -4,6 +4,9 @@ import type { ExtensionSummary } from '../extensions/market-catalog';
 import { styles } from '../styles/workbench.stylex';
 import { ExtensionIcon } from './ExtensionIcon';
 
+/** 详情页最多直接列出的命令数：再多就让用户去命令面板。 */
+const MAX_VISIBLE_COMMANDS = 10;
+
 // 标签栏里「扩展详情」这个页签的内容。与左侧列表共用同一份 ExtensionSummary，不重复维护状态；
 // 生命周期由页签控制：页签的 × 就是唯一的关闭入口，所以这里不再放第二个关闭按钮。
 export function ExtensionDetails({ extension, installed, pending, status, bundle, runtime, onInstall, onUninstall, onRunCommand }: {
@@ -65,7 +68,9 @@ export function ExtensionDetails({ extension, installed, pending, status, bundle
         {bundle && bundle.commands.length > 0 && (
           <>
             <h3 {...stylex.props(styles.extensionDetailsSectionTitle)}>命令</h3>
-            {bundle.commands.map((command) => (
+            {/* 重度扩展（如 GitLens）声明上百条命令：详情页只列前几条，
+                完整清单以命令面板为准，避免页面被按钮淹没。 */}
+            {bundle.commands.slice(0, MAX_VISIBLE_COMMANDS).map((command) => (
               <div key={command.command} {...stylex.props(styles.extensionCapability)}>
                 <strong>{command.title}</strong>
                 <span>{command.command}</span>
@@ -79,6 +84,11 @@ export function ExtensionDetails({ extension, installed, pending, status, bundle
                 </button>
               </div>
             ))}
+            {bundle.commands.length > MAX_VISIBLE_COMMANDS && (
+              <p {...stylex.props(styles.extensionDetailsText)}>
+                另有 {bundle.commands.length - MAX_VISIBLE_COMMANDS} 条命令，可在命令面板（⌘⇧P）中搜索运行。
+              </p>
+            )}
             {runtime?.status !== 'active' && (
               <p {...stylex.props(styles.extensionDetailsText)}>命令要等扩展激活后才能运行。</p>
             )}

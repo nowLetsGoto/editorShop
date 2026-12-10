@@ -152,6 +152,12 @@ class Disposable {
   dispose(): void {
     this.disposeFn();
   }
+  /** 与 VS Code 一致：把一组可释放对象合成一个，释放时逐个调用。 */
+  static from(...items: Array<{ dispose?: () => void }>): Disposable {
+    return new Disposable(() => {
+      for (const item of items) item.dispose?.();
+    });
+  }
 }
 
 class EventEmitter<T> {
@@ -187,6 +193,7 @@ const TreeItemCollapsibleState = { None: 0, Collapsed: 1, Expanded: 2 };
 // 在类定义之后创建，避免模块初始化时踩 EventEmitter 的暂时性死区。
 const activeEditorEmitter = new EventEmitter<unknown>();
 const selectionEmitter = new EventEmitter<unknown>();
+const workspaceFoldersEmitter = new EventEmitter<unknown>();
 
 interface WebviewPanelState {
   owner: ActiveExtension;
@@ -267,6 +274,72 @@ class Position {
   constructor(public line: number, public character: number) {}
 }
 
+/**
+ * URI 值对象：必须是真类——扩展经常 `class X extends vscode.Uri`（GitLens 的 GitUri
+ * 就是这样），普通对象会让模块加载直接崩掉。只实现常用面：file/parse/joinPath/with。
+ */
+class Uri {
+  readonly scheme: string;
+  readonly authority: string;
+  readonly path: string;
+  readonly query: string;
+  readonly fragment: string;
+
+  constructor(components: { scheme: string; authority?: string; path?: string; query?: string; fragment?: string }) {
+    this.scheme = components.scheme;
+    this.authority = components.authority ?? '';
+    this.path = components.path ?? '';
+    this.query = components.query ?? '';
+    this.fragment = components.fragment ?? '';
+  }
+
+  /** 本地文件路径与 path 一致（不做 Windows 盘符换算，本编辑器只跑桌面本地文件）。 */
+  get fsPath(): string {
+    return this.path;
+  }
+
+  static file(value: string): Uri {
+    return new Uri({ scheme: 'file', path: value });
+  }
+
+  static parse(value: string): Uri {
+    const match = /^([\w+.-]+):\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?(?:#(.*))?$/.exec(value);
+    if (!match) return new Uri({ scheme: 'unknown', path: value });
+    return new Uri({ scheme: match[1], authority: match[2], path: match[3], query: match[4], fragment: match[5] });
+  }
+
+  static joinPath(base: Uri, ...segments: string[]): Uri {
+    return base.with({ path: [base.path.replace(/\/$/, ''), ...segments].join('/') });
+  }
+
+  with(change: { scheme?: string; authority?: string; path?: string; query?: string; fragment?: string }): Uri {
+    return new Uri({
+      scheme: change.scheme ?? this.scheme,
+      authority: change.authority ?? this.authority,
+      path: change.path ?? this.path,
+      query: change.query ?? this.query,
+      fragment: change.fragment ?? this.fragment
+    });
+  }
+
+  toString(): string {
+    return `${this.scheme}://${this.authority}${this.path}`
+      + (this.query ? `?${this.query}` : '')
+      + (this.fragment ? `#${this.fragment}` : '');
+  }
+
+  toJSON(): Record<string, string> {
+    return {
+      scheme: this.scheme,
+      authority: this.authority,
+      path: this.path,
+      query: this.query,
+      fragment: this.fragment,
+      external: this.toString()
+    };
+  }
+}
+
 class Range {
   constructor(public start: Position, public end: Position) {}
 }
@@ -283,6 +356,17 @@ class MarkdownString {
 
 class Hover {
   constructor(public contents: unknown, public range?: Range) {}
+}
+
+/** 图标与主题色：扩展在模块顶层就会 `new ThemeIcon(...)`，必须是真类。 */
+class ThemeIcon {
+  static readonly File = new ThemeIcon('file');
+  static readonly Folder = new ThemeIcon('folder');
+  constructor(public id: string, public color?: unknown) {}
+}
+
+class ThemeColor {
+  constructor(public id: string) {}
 }
 
 class CompletionItem {
@@ -623,7 +707,8 @@ function createShim(workspaceRoot: string | undefined): unknown {
       executeCommand: async (id: string, ...args: unknown[]): Promise<unknown> => {
         // 主题类扩展改完文件后会引导用户「重载窗口」；本编辑器在命令执行后已热刷新主题，
         // 这里视作成功，避免扩展拿到「命令未注册」的拒绝。
-        if (id === 'workbench.action.reloadWindow') return undefined;
+        // setContext 是 VS Code 的 when 上下文命令，扩展激活时常用，直接视为成功。
+        if (id === 'workbench.action.reloadWindow' || id === 'setContext') return undefined;
         const entry = handlers.get(id);
         if (!entry) throw new Error(`命令未注册：${id}`);
         const previous = current;
@@ -660,17 +745,65 @@ function createShim(workspaceRoot: string | undefined): unknown {
       // 事件回调里要能继续调用 vscode API，所以订阅时记住 owner，触发时切回去。
       onDidChangeActiveTextEditor: (listener: (event: unknown) => void): Disposable =>
         activeEditorEmitter.event(ownedListener(listener)),
+      // 桌面宿主暂无对应信号的事件：提供空订阅，避免扩展在激活期直接崩掉。
+      onDidChangeWindowState: (): Disposable => new Disposable(() => undefined),
+      onDidChangeActiveColorTheme: (): Disposable => new Disposable(() => undefined),
+      onDidChangeVisibleTextEditors: (): Disposable => new Disposable(() => undefined),
+      // 终端生命周期事件：主进程暂不上报终端开闭信号，空订阅保持接口完整。
+      onDidChangeActiveTerminal: (): Disposable => new Disposable(() => undefined),
+      onDidOpenTerminal: (): Disposable => new Disposable(() => undefined),
+      onDidCloseTerminal: (): Disposable => new Disposable(() => undefined),
+      onDidChangeTerminalState: (): Disposable => new Disposable(() => undefined),
+      onDidChangeTerminalShellIntegration: (): Disposable => new Disposable(() => undefined),
+      // 窗口恒为前台聚焦；活动主题按深色上报（与默认 UI 配色一致）。
+      state: { focused: true, active: true },
+      activeColorTheme: { kind: 2 },
+      // 标签组 API：渲染层页签暂不映射给扩展，提供空集合与空订阅。
+      tabGroups: {
+        all: [],
+        activeTabGroup: { viewColumn: 1, tabs: [], isActive: true },
+        onDidChangeTabs: (): Disposable => new Disposable(() => undefined),
+        onDidChangeTabGroups: (): Disposable => new Disposable(() => undefined),
+        close: async (): Promise<boolean> => true
+      },
       onDidChangeTextEditorSelection: (listener: (event: unknown) => void): Disposable =>
         selectionEmitter.event(ownedListener(listener)),
       createTextEditorDecorationType: (options: unknown): unknown => createDecorationType(options),
-      createOutputChannel: (name: string) => ({
-        name,
-        append: (value: string) => { active().messages.push(String(value)); },
-        appendLine: (value: string) => { active().messages.push(String(value)); },
-        show: () => undefined,
-        dispose: () => undefined
-      }),
+      createOutputChannel: (name: string) => {
+        const log = (value: unknown): void => { active().messages.push(String(value)); };
+        // LogOutputChannel：级别固定 Debug（不触发「如何开启调试日志」提示），
+        // trace/debug/info/warn/error 都落到扩展消息通道，供界面提示。
+        return {
+          name,
+          logLevel: 2,
+          onDidChangeLogLevel: (): Disposable => new Disposable(() => undefined),
+          trace: log,
+          debug: log,
+          info: log,
+          warn: log,
+          error: log,
+          append: log,
+          appendLine: log,
+          replace: () => undefined,
+          clear: () => undefined,
+          show: () => undefined,
+          hide: () => undefined,
+          dispose: () => undefined
+        };
+      },
       registerTreeDataProvider: (viewId: string, provider: TreeProvider): Disposable => registerTree(viewId, provider),
+      // URI 处理器（vscode:// 回调）：桌面宿主暂不接系统协议跳转，返回可释放的占位句柄。
+      registerUriHandler: (): Disposable => new Disposable(() => undefined),
+      // 侧栏 Webview 视图：面板级 webview 已支持，视图级暂不渲染，注册占位。
+      registerWebviewViewProvider: (): Disposable => new Disposable(() => undefined),
+      // Webview 面板反序列化（重启恢复）：没有持久化面板，注册占位。
+      registerWebviewPanelSerializer: (): Disposable => new Disposable(() => undefined),
+      // 自定义编辑器（Git Rebase 等）：渲染层只有 Monaco，注册占位。
+      registerCustomEditorProvider: (): Disposable => new Disposable(() => undefined),
+      // 文件装饰（资源管理器角标）：渲染层暂不支持按扩展着色，注册占位。
+      registerFileDecorationProvider: (): Disposable => new Disposable(() => undefined),
+      // 终端链接识别：xterm 暂不接入扩展链接规则，注册占位。
+      registerTerminalLinkProvider: (): Disposable => new Disposable(() => undefined),
       createTreeView: (viewId: string, options: { treeDataProvider: TreeProvider }): { dispose(): void } => {
         const registration = registerTree(viewId, options.treeDataProvider);
         return { dispose: () => registration.dispose() };
@@ -730,7 +863,7 @@ function createShim(workspaceRoot: string | undefined): unknown {
     },
     workspace: {
       workspaceFolders: workspaceRoot
-        ? [{ uri: { scheme: 'file', fsPath: workspaceRoot, path: workspaceRoot }, name: path.basename(workspaceRoot), index: 0 }]
+        ? [{ uri: Uri.file(workspaceRoot), name: path.basename(workspaceRoot), index: 0 }]
         : undefined,
       rootPath: workspaceRoot,
       getConfiguration: (section?: string) => ({
@@ -782,6 +915,15 @@ function createShim(workspaceRoot: string | undefined): unknown {
       // 订阅时用 ownedListener 捕获归属扩展：事件由主进程触发，那时 current 是空的。
       onDidChangeConfiguration: (listener: (event: unknown) => void): Disposable =>
         configurationEmitter.event(ownedListener(listener)),
+      onDidChangeWorkspaceFolders: (listener: (event: unknown) => void): Disposable =>
+        workspaceFoldersEmitter.event(ownedListener(listener)),
+      // 打开的工作区一律视为受信任（编辑器只处理用户显式打开的本地文件）。
+      isTrusted: true,
+      onDidGrantWorkspaceTrust: (): Disposable => new Disposable(() => undefined),
+      // 自定义文件系统（如 gitlens:）：注册占位即可，渲染层暂不支持按 scheme 读文件。
+      registerFileSystemProvider: (): Disposable => new Disposable(() => undefined),
+      // 只读虚拟文档（gitlens: Markdown 预览等）：同上，注册占位。
+      registerTextDocumentContentProvider: (): Disposable => new Disposable(() => undefined),
       onDidSaveTextDocument: (listener: (document: unknown) => void): Disposable =>
         documentSavedEmitter.event(ownedListener(listener)),
       onWillSaveTextDocument: (listener: (event: unknown) => void): Disposable =>
@@ -790,6 +932,8 @@ function createShim(workspaceRoot: string | undefined): unknown {
         documentChangeEmitter.event(ownedListener(listener)),
       onDidOpenTextDocument: (listener: (event: unknown) => void): Disposable =>
         documentOpenEmitter.event(ownedListener(listener)),
+      // 渲染层暂不上报文档关闭事件：提供空订阅，扩展的文档跟踪器按“不关闭”工作。
+      onDidCloseTextDocument: (): Disposable => new Disposable(() => undefined),
       // 扩展本身就以用户权限运行；workspace.fs 只是把同一能力做成标准 API，不额外承诺沙箱。
       fs: {
         readFile: async (uri: unknown): Promise<Uint8Array> => new Uint8Array(await readFileAsync(toFsPath(uri))),
@@ -878,24 +1022,56 @@ function createShim(workspaceRoot: string | undefined): unknown {
       language: 'zh-cn',
       machineId: 'local',
       sessionId: 'local',
+      // 桌面宿主：与 UIKind.Desktop 对应，扩展据此判断是否走浏览器分支。
+      uiKind: 1,
+      // 不采集遥测：扩展按「已关闭」处理，订阅接口齐全即可（事件永不触发）。
+      isTelemetryEnabled: false,
+      onDidChangeTelemetryEnabled: (): Disposable => new Disposable(() => undefined),
       // 只允许 http/https/mailto；实际校验在主进程再做一遍。
       openExternal: async (uri: unknown): Promise<boolean> => {
         const target = uriOf(uri);
         return target ? await callMain('openExternal', { url: target }) as boolean : false;
       }
     },
-    Uri: {
-      file: (value: string) => ({ scheme: 'file', fsPath: value, path: value, toString: () => `file://${value}` }),
-      parse: (value: string) => ({ scheme: 'file', fsPath: value, path: value, toString: () => value })
+    // 本地化 API：没有安装语言包时 bundle 为 undefined，扩展会自动回退内置文案；
+    // t() 同时兼容 t('文本', ...args) 与 t({ message, args }) 两种调用方式。
+    l10n: {
+      bundle: undefined,
+      uri: undefined,
+      config: (): void => undefined,
+      t: (message: unknown, ...args: unknown[]): string => {
+        const text = typeof message === 'string' ? message : String((message as { message?: unknown })?.message ?? '');
+        const values = typeof message === 'string' ? args : ((message as { args?: unknown[] })?.args ?? args);
+        return text.replace(/\{(\d+)\}/g, (match, index) => {
+          const value = values[Number(index)];
+          return value === undefined ? match : String(value);
+        });
+      }
     },
+    // 认证 API：没有登录提供方，一律返回「无会话」；订阅返回空句柄。
+    authentication: {
+      getSession: async (): Promise<undefined> => undefined,
+      getAccounts: async (): Promise<unknown[]> => [],
+      onDidChangeSessions: (): Disposable => new Disposable(() => undefined),
+      registerAuthenticationProvider: (): Disposable => new Disposable(() => undefined)
+    },
+    Uri,
     extensions: {
-      all: [],
-      getExtension: () => undefined
+      get all(): unknown[] {
+        return [...extensions.values()].map(extensionDescriptor);
+      },
+      // 只认识已激活的扩展：未知 id 返回 undefined，和 VS Code 未安装时的语义一致。
+      getExtension: (id?: string): unknown => {
+        const extension = id === undefined ? current : extensions.get(id);
+        return extension ? extensionDescriptor(extension) : undefined;
+      }
     },
     EventEmitter,
     Disposable,
     TreeItem,
     TreeItemCollapsibleState,
+    ThemeIcon,
+    ThemeColor,
     Position,
     Range,
     Location,
@@ -907,6 +1083,10 @@ function createShim(workspaceRoot: string | undefined): unknown {
     CodeLens,
     StatusBarAlignment: { Left: 1, Right: 2 },
     ViewColumn: { Active: -1, One: 1, Two: 2 },
+    UIKind: { Desktop: 1, Web: 2 },
+    QuickInputButtonLocation: { Input: 1, Title: 2 },
+    ExtensionMode: { Production: 1, Development: 2, Test: 3 },
+    LogLevel: { Off: 0, Trace: 1, Debug: 2, Info: 3, Warning: 4, Error: 5 },
     ConfigurationTarget: { Global: 1, Workspace: 2 },
     DiagnosticSeverity: { Error: 0, Warning: 1, Information: 2, Hint: 3 },
     TextDocumentSaveReason: { Manual: 1, AfterDelay: 2, FocusOut: 3 },
@@ -958,12 +1138,54 @@ function createContext(extension: ActiveExtension): unknown {
   return {
     subscriptions: [] as Disposable[],
     extensionPath: extension.path,
-    extensionUri: { scheme: 'file', fsPath: extension.path, path: extension.path },
+    extensionUri: Uri.file(extension.path),
+    // 扩展在 activate 里经常读 context.extension.packageJSON（版本号、配置等）。
+    extension: extensionDescriptor(extension),
     globalStoragePath: extension.storagePath,
     globalState,
     workspaceState: globalState,
+    // 密钥存储：不持久化任何敏感值，接口齐全即可（扩展注册的 onDidChange 永远不触发）。
+    secrets: {
+      get: async (): Promise<undefined> => undefined,
+      store: async (): Promise<void> => undefined,
+      delete: async (): Promise<void> => undefined,
+      onDidChange: (): Disposable => new Disposable(() => undefined)
+    },
+    // 环境变量集合：桌面宿主没有终端环境注入需求，提供空实现保证激活流程不中断。
+    environmentVariableCollection: {
+      persistent: false,
+      replace: () => undefined,
+      append: () => undefined,
+      prepend: () => undefined,
+      get: () => undefined,
+      delete: () => undefined,
+      clear: () => undefined,
+      forEach: () => undefined
+    },
     asAbsolutePath: (relative: string): string => path.join(extension.path, relative)
   };
+}
+
+/** 扩展描述符：context.extension 与 vscode.extensions.getExtension 共用一份形状。 */
+function extensionDescriptor(extension: ActiveExtension): unknown {
+  return {
+    id: extension.id,
+    extensionPath: extension.path,
+    extensionUri: Uri.file(extension.path),
+    packageJSON: readPackageJson(extension.path),
+    isActive: true,
+    extensionKind: 1,
+    exports: undefined,
+    activate: async (): Promise<unknown> => undefined
+  };
+}
+
+function readPackageJson(extensionPath: string): Record<string, unknown> {
+  try {
+    return JSON.parse(readFileSync(path.join(extensionPath, 'package.json'), 'utf8')) as Record<string, unknown>;
+  } catch {
+    return {};
+  }
 }
 
 async function activate(request: HostRequest): Promise<{ commands: string[]; messages: string[] }> {
@@ -1515,7 +1737,7 @@ function pathFromUriOption(value: unknown): string | undefined {
 }
 
 function fileUriOf(file: string): unknown {
-  return { scheme: 'file', fsPath: file, path: file, toString: () => `file://${file}` };
+  return Uri.file(file);
 }
 
 function toFsPath(uri: unknown): string {
