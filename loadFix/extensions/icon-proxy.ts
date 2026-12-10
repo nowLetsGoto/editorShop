@@ -25,15 +25,36 @@ export async function readExtensionIcon(url: string): Promise<string | undefined
   if (cached) return cached;
 
   try {
-    const { contentType, data } = await download(url);
-    if (!contentType.startsWith('image/')) return undefined;
-    const dataUrl = `data:${contentType};base64,${data.toString('base64')}`;
+    const data = await download(url);
+    // 不信任响应头：市场 CDN 对 icon.png 返回 application/octet-stream，
+    // 只看类型会把所有图标判成非图片；按文件内容嗅探才可靠。
+    const mime = sniffImageMime(data);
+    if (!mime) return undefined;
+    const dataUrl = `data:${mime};base64,${data.toString('base64')}`;
     remember(url, dataUrl);
     return dataUrl;
   } catch {
     // 图标拿不到就用首字母占位，不影响列表可用性。
     return undefined;
   }
+}
+
+/**
+ * 按文件头魔数识别图片类型，识别不了返回 undefined（当作非图片拒绝）。
+ * 覆盖市场图标实际出现的格式；不依赖扩展名，也不依赖服务端 Content-Type。
+ */
+export function sniffImageMime(data: Buffer): string | undefined {
+  if (data.length >= 8 && data.readUInt32BE(0) === 0x89504e47 && data.readUInt32BE(4) === 0x0d0a1a0a) {
+    return 'image/png';
+  }
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) return 'image/jpeg';
+  if (data.length >= 6 && data.toString('latin1', 0, 4) === 'GIF8') return 'image/gif';
+  if (data.length >= 12 && data.toString('latin1', 0, 4) === 'RIFF' && data.toString('latin1', 8, 12) === 'WEBP') {
+    return 'image/webp';
+  }
+  // SVG 是文本：允许 BOM、XML 声明与注释，真正的根元素必须是 <svg。
+  const head = data.toString('utf8', 0, Math.min(data.length, 512)).toLowerCase();
+  return /^\s*(?:<\?xml[\s\S]*?\?>\s*)?(?:<!--[\s\S]*?-->\s*)*<svg[\s>]/.test(head) ? 'image/svg+xml' : undefined;
 }
 
 function remember(url: string, dataUrl: string): void {
@@ -44,7 +65,7 @@ function remember(url: string, dataUrl: string): void {
   cache.set(url, dataUrl);
 }
 
-function download(url: string, redirects = 0): Promise<{ contentType: string; data: Buffer }> {
+function download(url: string, redirects = 0): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const target = new URL(url);
     const req = get(
@@ -85,10 +106,7 @@ function download(url: string, redirects = 0): Promise<{ contentType: string; da
           }
           chunks.push(chunk);
         });
-        response.on('end', () => resolve({
-          contentType: String(response.headers['content-type'] ?? 'image/png').split(';')[0],
-          data: Buffer.concat(chunks)
-        }));
+        response.on('end', () => resolve(Buffer.concat(chunks)));
       }
     );
 

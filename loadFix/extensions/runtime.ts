@@ -6,6 +6,7 @@ import type {
   DocumentSaveNotice,
   ExtensionTextEdit,
   DeclarativeBundle,
+  DeclarativeTheme,
   ExtensionCodeLens,
   ExtensionHostEvent,
   ExtensionLanguageRequest,
@@ -14,7 +15,15 @@ import type {
   ExtensionTreeNode
 } from '../../shared/protocol';
 import { activationOrder } from './dependencies';
-import { extensionPathFor, listBundles, listInstalled, packageDir } from './extension-store';
+import { readDeclarativeBundle } from './manifest';
+import {
+  extensionPathFor,
+  listBundles,
+  listInstalled,
+  packageDir,
+  readInstalledEntries,
+  updateBundle
+} from './extension-store';
 import { isExternalUrlAllowed } from '../external-url';
 import {
   activateExtension,
@@ -170,7 +179,38 @@ export async function activate(id: string, workspaceRoot?: string): Promise<Exte
 }
 
 export async function runCommand(command: string): Promise<{ messages: string[] }> {
-  return runExtensionCommand({ command });
+  const result = await runExtensionCommand({ command });
+  // 动态主题：扩展可能在命令里改写主题文件（如 One Dark Pro 的 vivid/italic 开关）。
+  // 这些写入是异步的，命令返回时未必落盘，用短轮询等到读出稳定内容为止。
+  // 刷新失败不影响命令结果本身；没变化时 refreshThemes 不产生任何副作用。
+  if (result.extensionId) {
+    for (const delay of THEME_REFRESH_DELAYS_MS) {
+      if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay));
+      if (await refreshThemes(result.extensionId).catch(() => false)) break;
+    }
+  }
+  return { messages: result.messages };
+}
+
+const THEME_REFRESH_DELAYS_MS = [0, 200, 600];
+
+/** 从磁盘重读该扩展的声明式资源；主题有变化就写回 bundle 并推给渲染层热应用。 */
+async function refreshThemes(extensionId: string): Promise<boolean> {
+  const record = (await listInstalled()).find((item) => item.id === extensionId);
+  if (!record) return false;
+
+  const fresh = readDeclarativeBundle(extensionId, await readInstalledEntries(record));
+  const current = (await listBundles()).find((item) => item.id === extensionId);
+  if (!current || sameThemeJson(current.themes, fresh.themes)) return false;
+
+  await updateBundle(record, fresh);
+  broadcast({ type: 'theme', extensionId, themes: fresh.themes });
+  return true;
+}
+
+function sameThemeJson(left: DeclarativeTheme[], right: DeclarativeTheme[]): boolean {
+  return left.length === right.length
+    && left.every((theme, index) => theme.id === right[index].id && theme.json === right[index].json);
 }
 
 export async function readTree(viewId: string, handle: number[]): Promise<ExtensionTreeNode[]> {

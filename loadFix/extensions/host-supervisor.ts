@@ -124,8 +124,8 @@ export async function activateExtension(payload: {
 
 export async function runExtensionCommand(payload: {
   command: string;
-}): Promise<{ messages: string[] }> {
-  return await request({ kind: 'run', ...payload }) as { messages: string[] };
+}): Promise<{ messages: string[]; extensionId?: string }> {
+  return await request({ kind: 'run', ...payload }) as { messages: string[]; extensionId?: string };
 }
 
 export async function readExtensionTree(payload: {

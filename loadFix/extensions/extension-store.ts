@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DeclarativeBundle } from '../../shared/protocol';
-import { safeRelativePath, type ZipEntry } from './zip';
+import { DEFAULT_ZIP_LIMITS, safeRelativePath, type ZipEntry } from './zip';
 import { parseNls, resolveNls, themeId } from './manifest';
 
 export interface InstalledRecord {
@@ -55,11 +55,7 @@ export async function listInstalled(): Promise<InstalledRecord[]> {
 export async function saveInstalled(record: InstalledRecord, bundle: DeclarativeBundle, files: ZipEntry[] = []): Promise<void> {
   const dir = packageDir(record.id, record.version);
   await mkdir(dir, { recursive: true });
-
-  // 先写临时文件再 rename：中途失败不会留下半个 bundle。
-  const target = path.join(dir, 'bundle.json');
-  await writeFile(`${target}.tmp`, JSON.stringify(bundle), 'utf8');
-  await rename(`${target}.tmp`, target);
+  await writeBundle(record, bundle);
 
   // 扩展代码需要落盘才能被宿主加载；只接受 extension/ 下的安全相对路径。
   for (const entry of files) {
@@ -73,6 +69,42 @@ export async function saveInstalled(record: InstalledRecord, bundle: Declarative
 
   const current = await listInstalled();
   await writeIndex([...current.filter((item) => item.id !== record.id), record]);
+}
+
+/** 运行时刷新后的声明式资源写回：下次启动直接使用新内容。 */
+export async function updateBundle(record: InstalledRecord, bundle: DeclarativeBundle): Promise<void> {
+  await writeBundle(record, bundle);
+}
+
+// 先写临时文件再 rename：中途失败不会留下半个 bundle。
+async function writeBundle(record: InstalledRecord, bundle: DeclarativeBundle): Promise<void> {
+  const target = path.join(packageDir(record.id, record.version), 'bundle.json');
+  await writeFile(`${target}.tmp`, JSON.stringify(bundle), 'utf8');
+  await rename(`${target}.tmp`, target);
+}
+
+/**
+ * 把已安装扩展的 extension/ 目录读回成 ZipEntry 形状，供 manifest 重新解析。
+ * 与解压时同一套边界（条目数、单文件与总量上限），防止异常目录拖垮主进程。
+ */
+export async function readInstalledEntries(record: InstalledRecord): Promise<ZipEntry[]> {
+  const root = extensionPathFor(record.id, record.version);
+  const entries: ZipEntry[] = [];
+  let total = 0;
+
+  for (const dirent of await readdir(root, { recursive: true, withFileTypes: true })) {
+    if (!dirent.isFile()) continue;
+    if (entries.length >= DEFAULT_ZIP_LIMITS.maxEntries) throw new Error('扩展文件数量超过上限');
+    const absolute = path.join(dirent.parentPath, dirent.name);
+    const relative = safeRelativePath(path.relative(root, absolute).split(path.sep).join('/'));
+    if (!relative) continue;
+    const data = await readFile(absolute);
+    if (data.length > DEFAULT_ZIP_LIMITS.maxEntryBytes) throw new Error(`扩展文件过大：${relative}`);
+    total += data.length;
+    if (total > DEFAULT_ZIP_LIMITS.maxTotalBytes) throw new Error('扩展文件总大小超过上限');
+    entries.push({ name: `extension/${relative}`, data });
+  }
+  return entries;
 }
 
 // 宿主加载入口：<dir>/extension 下的目录。

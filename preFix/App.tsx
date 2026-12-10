@@ -32,6 +32,7 @@ import { ExtensionRequestDialog, type PendingExtensionRequest } from './workbenc
 import { ExtensionViewsPanel } from './workbench/ExtensionViewsPanel';
 import { commandEntries, commandForCombo, comboOf, extnameOf, menuActions, type CommandEntry } from './extensions/commands';
 import { extensionContainers } from './extensions/extension-policy';
+import { refreshThemes } from './extensions/declarative-host';
 import { ensureLanguageProviders } from './extensions/language-bridge';
 import { installDiagnosticsBridge } from './extensions/diagnostics-bridge';
 import { applyExtensionEdits } from './extensions/edits-bridge';
@@ -68,6 +69,7 @@ import { extensionTabId, extensionTabUri, mainTabs } from './workbench/main-tabs
 import { DocumentWatchManager } from './workbench/document-watch-manager';
 import { decideExternalChange, DELETED_NOTICE } from './workbench/external-change';
 import { StatusToast, type ToastMessage } from './workbench/StatusToast';
+import { raw } from './i18n/translate';
 import { Toolbar } from './workbench/Toolbar';
 import { StatusBar } from './workbench/StatusBar';
 import { AccessibleDialog } from './ui/radix-boundary';
@@ -236,7 +238,7 @@ export function App(): JSX.Element {
   // 只用于「告知」的消息走右下角提示条，不弹模态框挡住用户正在做的事。
   const showToast = (text: string): void => {
     toastNonce.current += 1;
-    setToast({ id: toastNonce.current, text });
+    setToast({ id: toastNonce.current, text: raw(text) });
   };
 
   /**
@@ -1007,6 +1009,11 @@ export function App(): JSX.Element {
       }
       return;
     }
+    if (event.type === 'theme') {
+      // 动态主题：扩展改写了主题文件，用最新配色重绘编辑器。
+      refreshThemes(event.themes);
+      return;
+    }
     // 树刷新由对应视图自己订阅处理，诊断/装饰由各自的桥处理；这里只关心需要全局呈现的消息。
     if (event.type === 'treeChanged' || event.type === 'diagnostics' || event.type === 'decorations') return;
     showToast(event.text);
@@ -1072,6 +1079,18 @@ export function App(): JSX.Element {
     [market.bundles, market.runtime, isMac, active?.uri]
   );
 
+  // 运行扩展命令的唯一入口：成功给提示条反馈，失败弹「编辑器提示」。
+  // 有些命令（如 One Dark Pro 的 vivid/italic）只改扩展内部状态，
+  // 没有反馈时用户会以为点击无效。
+  const runExtensionCommand = (command: string): void => {
+    void market
+      .runCommand(command)
+      .then(({ messages }) => {
+        showToast(messages.length > 0 ? messages.join('；') : `已运行命令：${command}`);
+      })
+      .catch((error: unknown) => setNotice(errorMessage(error, '扩展命令执行失败')));
+  };
+
   const runContributedCommand = (command: string): void => {
     setPaletteOpen(false);
     // 内置命令没有归属扩展，直接在渲染层派发。
@@ -1086,7 +1105,7 @@ export function App(): JSX.Element {
         const state = await market.activate(entry.extensionId);
         if (state.status !== 'active') throw new Error(state.error ?? '扩展未激活');
       }
-      await market.runCommand(command);
+      runExtensionCommand(command);
     })().catch((error: unknown) => setNotice(errorMessage(error, '命令执行失败')));
   };
 
@@ -1446,11 +1465,7 @@ export function App(): JSX.Element {
                       runtime={market.runtime[activeExtension.id]}
                       onInstall={() => installExtension(activeExtension)}
                       onUninstall={() => uninstallExtension(activeExtension.id)}
-                      onRunCommand={(command) => {
-                        void market.runCommand(command).catch((error: unknown) => {
-                          setNotice(errorMessage(error, '扩展命令执行失败'));
-                        });
-                      }}
+                      onRunCommand={runExtensionCommand}
                     />
                   ) : diffTarget ? (
                     <DiffPane
@@ -1503,11 +1518,7 @@ export function App(): JSX.Element {
         git={git.status}
         onOpenGit={() => showSidebarView('git')}
         extensionItems={extensionItems}
-        onRunExtensionCommand={(command) => {
-          void market.runCommand(command).catch((error: unknown) => {
-            setNotice(errorMessage(error, '扩展命令执行失败'));
-          });
-        }}
+        onRunExtensionCommand={runExtensionCommand}
         onOpenCommands={() => setPaletteOpen(true)}
       />
       <CommandPalette

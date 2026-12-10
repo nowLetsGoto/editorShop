@@ -621,6 +621,9 @@ function createShim(workspaceRoot: string | undefined): unknown {
       },
       registerTextEditorCommand: unsupported.bind(null, 'commands.registerTextEditorCommand'),
       executeCommand: async (id: string, ...args: unknown[]): Promise<unknown> => {
+        // 主题类扩展改完文件后会引导用户「重载窗口」；本编辑器在命令执行后已热刷新主题，
+        // 这里视作成功，避免扩展拿到「命令未注册」的拒绝。
+        if (id === 'workbench.action.reloadWindow') return undefined;
         const entry = handlers.get(id);
         if (!entry) throw new Error(`命令未注册：${id}`);
         const previous = current;
@@ -750,6 +753,11 @@ function createShim(workspaceRoot: string | undefined): unknown {
           const full = section ? `${section}.${key}` : key;
           extension.configurationValues = { ...extension.configurationValues, [full]: value };
           writeState(extension.configPath, extension.configurationValues);
+          // 与 VS Code 一致：写入后广播配置变更，扩展据此重新生成资源
+          // （One Dark Pro 就是靠这个事件重写主题文件的）。
+          configurationEmitter.fire({
+            affectsConfiguration: (target?: string) => affectsConfiguration([full], target)
+          });
         },
         inspect: () => undefined
       }),
@@ -786,7 +794,10 @@ function createShim(workspaceRoot: string | undefined): unknown {
       fs: {
         readFile: async (uri: unknown): Promise<Uint8Array> => new Uint8Array(await readFileAsync(toFsPath(uri))),
         writeFile: async (uri: unknown, content: unknown): Promise<void> => {
-          await writeFileAsync(toFsPath(uri), Buffer.from(content as Uint8Array));
+          const file = toFsPath(uri);
+          // 与 VS Code 的文件系统语义一致：目标目录不存在时自动创建。
+          await mkdirAsync(path.dirname(file), { recursive: true });
+          await writeFileAsync(file, Buffer.from(content as Uint8Array));
         },
         readDirectory: async (uri: unknown): Promise<Array<[string, number]>> => {
           const entries = await readdirAsync(toFsPath(uri), { withFileTypes: true });
@@ -995,14 +1006,15 @@ async function activate(request: HostRequest): Promise<{ commands: string[]; mes
   return { commands: [...extension.commands], messages: extension.messages };
 }
 
-async function run(request: HostRequest): Promise<{ messages: string[] }> {
+// 返回命令所属扩展：主进程据此决定刷新哪份声明式资源（动态主题）。
+async function run(request: HostRequest): Promise<{ messages: string[]; extensionId: string }> {
   const entry = handlers.get(request.command ?? '');
   if (!entry) throw new Error(`命令未注册：${request.command}`);
   const previous = current;
   current = entry.owner;
   try {
     await extensionContext.run(entry.owner, () => entry.run(...(request.args ?? [])));
-    return { messages: entry.owner.messages };
+    return { messages: entry.owner.messages, extensionId: entry.owner.id };
   } finally {
     current = previous;
   }

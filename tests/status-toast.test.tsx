@@ -3,7 +3,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { StatusToast } from '../preFix/workbench/StatusToast';
 
 const render = (text?: string): string => renderToStaticMarkup(
-  <StatusToast toast={text ? { id: 1, text } : undefined} onDismiss={() => undefined} />
+  <StatusToast
+    toast={text ? { id: 1, text: { kind: 'raw', text } } : undefined}
+    onDismiss={() => undefined}
+  />
 );
 
 describe('StatusToast', () => {

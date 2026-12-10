@@ -454,6 +454,8 @@ export type ExtensionHostEvent =
   | { type: 'webview'; action: 'message'; panelId: string; message: unknown }
   | { type: 'webview'; action: 'dispose'; panelId: string }
   | { type: 'webview'; action: 'reveal'; panelId: string }
+  // 动态主题：扩展在运行时改写了主题文件，渲染层重新 defineTheme 并立即应用。
+  | { type: 'theme'; extensionId: string; themes: DeclarativeTheme[] }
   | { type: 'request'; requestId: string; extensionId: string; payload: ExtensionRequestPayload };
 
 // Git 集成：主进程调用本机 git CLI，renderer 只拿结构化结果。

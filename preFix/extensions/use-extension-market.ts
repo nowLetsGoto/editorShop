@@ -35,7 +35,8 @@ export interface ExtensionMarket {
   activate: (id: string) => Promise<ExtensionRuntimeState>;
   /** 打开某种语言的文件时，激活声明了 onLanguage:<id> 的扩展。 */
   activateForLanguage: (languageId: string) => Promise<void>;
-  runCommand: (command: string) => Promise<void>;
+  /** 执行扩展命令，返回宿主上报的消息（供调用方给用户可见反馈）。 */
+  runCommand: (command: string) => Promise<{ messages: string[] }>;
 }
 
 // 市场数据与已安装列表集中在这里：
@@ -156,8 +157,8 @@ export function useExtensionMarket(active: boolean, workspaceRoot?: string): Ext
     }
   };
 
-  const runCommand = async (command: string): Promise<void> => {
-    await editorAPI.runExtensionCommand(command);
+  const runCommand = async (command: string): Promise<{ messages: string[] }> => {
+    return await editorAPI.runExtensionCommand(command);
   };
 
   // 语言激活只认清单里的 onLanguage:<id>；已经激活的扩展由主进程直接返回现有状态。

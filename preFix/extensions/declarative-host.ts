@@ -31,6 +31,20 @@ export function resolveLanguage(uri: string): string | undefined {
   return extension ? languageByExtension.get(extension) : undefined;
 }
 
+/**
+ * 动态主题：扩展在运行时改写了主题文件后，用最新 JSON 重新 defineTheme 并立即应用。
+ * defineTheme 允许同名覆盖，但要先清掉本地登记才会真正重新注册。
+ */
+export function refreshThemes(themes: DeclarativeTheme[]): void {
+  const usable: DeclarativeTheme[] = [];
+  for (const theme of themes) {
+    appliedThemes.delete(theme.id);
+    if (applyTheme(theme)) usable.push(theme);
+  }
+  const primary = pickPrimaryTheme(usable);
+  if (primary) monaco.editor.setTheme(primary.id);
+}
+
 /** 注册单个主题，返回它是否可被 setTheme 使用；失败只记日志，不影响其它贡献与启动。 */
 function applyTheme(theme: DeclarativeTheme): boolean {
   if (appliedThemes.has(theme.id)) return true;

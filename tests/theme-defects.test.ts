@@ -23,7 +23,7 @@ vi.mock('monaco-editor/esm/vs/editor/contrib/suggest/browser/suggestController.j
 
 const { themeId } = await import('../loadFix/extensions/manifest');
 const store = await import('../loadFix/extensions/extension-store');
-const { applyBundles, pickPrimaryTheme, toRules } = await import('../preFix/extensions/declarative-host');
+const { applyBundles, pickPrimaryTheme, refreshThemes, toRules } = await import('../preFix/extensions/declarative-host');
 const { diffEditorOptions, mountDiffEditor } = await import('../preFix/workbench/DiffPane');
 
 // 与 monaco-editor 的 standaloneThemeService 一致的校验：/^[a-z0-9\-]+$/i。
@@ -237,6 +237,33 @@ describe('D5 主主题选择', () => {
     expect(monacoMock.editor.defineTheme).toHaveBeenCalledTimes(2);
     expect(monacoMock.editor.setTheme).toHaveBeenCalledWith('broken-theme-1');
     spy.mockRestore();
+  });
+});
+
+describe('D6 动态主题刷新', () => {
+  beforeEach(() => {
+    monacoMock.editor.defineTheme.mockReset();
+    monacoMock.editor.setTheme.mockReset();
+  });
+
+  it('扩展改写主题文件后重新 defineTheme 并立即应用主主题', () => {
+    const themes = oneDarkProLabels.map((label, index) => theme(`refresh-theme-${index}`, label));
+    applyBundles([{ ...emptyBundle, id: 'zhuangtongfa.material-theme', themes }]);
+    expect(monacoMock.editor.defineTheme).toHaveBeenCalledTimes(5);
+
+    // 模拟 vivid 开关把首个主题的 JSON 改写后重新推来。
+    const updated = themes.map((item, index) => (
+      index === 0 ? { ...item, json: '{"colors":{"editor.background":"#282c34"}}' } : item
+    ));
+    refreshThemes(updated);
+
+    // 五个主题全部重新注册（同名覆盖），并重新应用主主题。
+    expect(monacoMock.editor.defineTheme).toHaveBeenCalledTimes(10);
+    expect(monacoMock.editor.setTheme).toHaveBeenLastCalledWith('refresh-theme-0');
+    expect(monacoMock.editor.defineTheme).toHaveBeenCalledWith(
+      'refresh-theme-0',
+      expect.objectContaining({ colors: { 'editor.background': '#282c34' } })
+    );
   });
 });
 

@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -78,5 +78,27 @@ describe('扩展仓库', () => {
     await (await import('node:fs/promises')).writeFile(index, '{not json', 'utf8');
 
     expect(await store.listInstalled()).toEqual([]);
+  });
+
+  it('readInstalledEntries 读回 extension/ 前缀的文件，updateBundle 覆盖 bundle', async () => {
+    await store.saveInstalled(record, bundle);
+    const themeFile = path.join(store.packageDir(record.id, record.version), 'extension', 'themes', 'dark.json');
+    await mkdir(path.dirname(themeFile), { recursive: true });
+    await writeFile(themeFile, '{"colors":{"editor.background":"#111111"}}', 'utf8');
+
+    // 目录 → ZipEntry：路径带 extension/ 前缀，内容原样。
+    expect(await store.readInstalledEntries(record)).toEqual([
+      { name: 'extension/themes/dark.json', data: Buffer.from('{"colors":{"editor.background":"#111111"}}') }
+    ]);
+
+    // 运行时刷新后的 bundle 能写回并被 listBundles 读到（主题 id 按规则规范化）。
+    const refreshed: DeclarativeBundle = {
+      ...bundle,
+      themes: [{ id: 'odb-theme-0', label: 'One Dark Pro', uiTheme: 'vs-dark', json: '{"colors":{}}' }]
+    };
+    await store.updateBundle(record, refreshed);
+    expect((await store.listBundles())[0].themes).toEqual([
+      { id: 'vscode-git-theme-0', label: 'One Dark Pro', uiTheme: 'vs-dark', json: '{"colors":{}}' }
+    ]);
   });
 });

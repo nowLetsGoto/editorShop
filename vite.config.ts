@@ -84,5 +84,9 @@ async function findStylexVariableFiles(directory: string): Promise<string[]> {
 export default defineConfig(({ command }) => ({
   plugins: [stylexCompiler(command === 'serve'), react()],
   resolve: { alias: { '@shared': path.resolve(projectRoot, 'shared') } },
-  build: { outDir: 'dist/renderer', emptyOutDir: true }
+  build: { outDir: 'dist/renderer', emptyOutDir: true },
+  test: {
+    // .trunk/plugins 是 Trunk 工具链自带的插件仓库，不是本项目测试。
+    exclude: ['**/node_modules/**', '**/dist/**', '**/release/**', '**/.trunk/**']
+  }
 }));
