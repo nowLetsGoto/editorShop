@@ -14,7 +14,7 @@ interface RenameState { uri: string; name: string; }
 interface ConfirmState { uri: string; name: string; }
 
 // 文件树的状态与副作用都收在这里：App 只负责打开文件、迁移/关闭文档等跨区域编排。
-export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, onEntryRemoved, canRemoveEntry, onNotice }: {
+export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, onEntryRemoved, canRemoveEntry, onNotice, extensionActions }: {
   root: { uri: string; grantId: string } | undefined;
   onOpenFile: (entry: DirectoryEntry) => void;
   onOpenTerminal: (directoryUri: string) => void;
@@ -22,6 +22,8 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   onEntryRemoved: (uri: string) => void;
   canRemoveEntry: (uri: string) => string | undefined;
   onNotice: (message: string) => void;
+  /** 扩展通过 menus.explorer/context 贡献的动作，按被点的条目求值。 */
+  extensionActions?: (entry: DirectoryEntry) => ContextMenuItem[];
 }): JSX.Element {
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
   const [expanded, setExpanded] = useState<Map<string, DirectoryEntry[]>>(() => new Map());
@@ -173,6 +175,12 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     }
   };
 
+  // 扩展动作统一放最后，并用分隔线与内置文件操作分开。
+  const extensionMenuItems = (entry: DirectoryEntry): ContextMenuItem[] => {
+    const actions = extensionActions?.(entry) ?? [];
+    return actions.length > 0 ? [{ id: 'separator-extensions', separator: true }, ...actions] : [];
+  };
+
   const menuItems: ContextMenuItem[] = menu ? [
     { id: 'reveal', label: '在 Finder 中显示', onSelect: () => void reveal(menu.entry) },
     { id: 'terminal', label: '在集成终端中打开', onSelect: () => openTerminal(menu.entry) },
@@ -184,7 +192,8 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     { id: 'copyPath', label: '复制路径', onSelect: () => void copyPath(menu.entry, 'absolute') },
     { id: 'copyRelativePath', label: '复制相对路径', onSelect: () => void copyPath(menu.entry, 'relative') },
     { id: 'rename', label: '重命名', onSelect: () => setRenaming({ uri: menu.entry.uri, name: menu.entry.name }) },
-    { id: 'delete', label: '删除', onSelect: () => requestDelete(menu.entry) }
+    { id: 'delete', label: '删除', onSelect: () => requestDelete(menu.entry) },
+    ...extensionMenuItems(menu.entry)
   ] : [];
 
   return (

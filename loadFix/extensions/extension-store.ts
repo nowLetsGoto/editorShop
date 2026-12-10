@@ -1,8 +1,10 @@
 import { app } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { DeclarativeBundle } from '../../shared/protocol';
 import { safeRelativePath, type ZipEntry } from './zip';
+import { parseNls, resolveNls, themeId } from './manifest';
 
 export interface InstalledRecord {
   id: string;
@@ -78,6 +80,50 @@ export function extensionPathFor(id: string, version: string): string {
   return path.join(packageDir(id, version), 'extension');
 }
 
+// 用户写过的扩展配置：宿主进程与主进程各有一份读写实现（host.ts 的 readState/writeState），
+// 因为两者运行在不同进程里、无法共享模块状态。约定是「同一个文件、同一份 JSON 结构」，
+// 所以路径只在这里推导一次，两边都按它拼。
+export function extensionConfigPath(id: string, version: string): string {
+  return path.join(packageDir(id, version), 'config.json');
+}
+
+/** 读用户写过的配置；文件不存在或损坏时返回空对象，界面用清单默认值兜底。 */
+export async function readExtensionConfig(id: string): Promise<Record<string, unknown>> {
+  const record = (await listInstalled()).find((item) => item.id === id);
+  if (!record) return {};
+  try {
+    const parsed: unknown = JSON.parse(await readFile(extensionConfigPath(record.id, record.version), 'utf8'));
+    // 数组与 null 都不可能是配置表；当成空配置处理，避免渲染层拿到奇怪形状。
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, unknown>;
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * 写回同一份 config.json。
+ * 先写临时文件再 rename：宿主可能正在读这个文件，半截 JSON 会让它整份回退成默认值。
+ * 临时名必须唯一——固定用 `config.json.tmp` 时两个并发 writer 会互相 truncate，
+ * 先完成者 rename 之后后者再 rename 就是 ENOENT，而且能把两个 JSON 拼成一个非法文件。
+ */
+export async function writeExtensionConfig(id: string, values: Record<string, unknown>): Promise<void> {
+  const record = (await listInstalled()).find((item) => item.id === id);
+  if (!record) throw new Error('扩展未安装');
+  const file = extensionConfigPath(record.id, record.version);
+  await mkdir(path.dirname(file), { recursive: true });
+
+  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
+  await writeFile(temporary, JSON.stringify(values, null, 2), 'utf8');
+  try {
+    await rename(temporary, file);
+  } catch (error) {
+    // rename 失败（目录被删、权限不足）时清掉自己那个临时文件，别在包目录里留垃圾。
+    await rm(temporary, { force: true }).catch(() => undefined);
+    throw error;
+  }
+}
+
 export async function removeInstalled(id: string): Promise<void> {
   await writeIndex((await listInstalled()).filter((item) => item.id !== id));
   await rm(path.join(extensionRoot(), 'packages', id), { recursive: true, force: true });
@@ -90,7 +136,41 @@ export async function listBundles(): Promise<DeclarativeBundle[]> {
     try {
       const raw = await readFile(path.join(packageDir(record.id, record.version), 'bundle.json'), 'utf8');
       const parsed = JSON.parse(raw) as DeclarativeBundle;
-      if (parsed && parsed.id === record.id) bundles.push(parsed);
+      // 旧版本的 bundle.json 没有后加的字段：读的时候补齐，避免各处再判空。
+      if (parsed && parsed.id === record.id) {
+        // 旧 bundle 里存的是原始 %key%；按已安装的 package.nls*.json 再解析一次，用户不用重装。
+        const nls = await readInstalledNls(record);
+        bundles.push({
+          ...parsed,
+          // 旧 bundle 里的主题 id 是 `${id}.theme.${index}`（含点号），defineTheme 会拒绝；
+          // 按当前规则重新生成，用户不重装也能看到主题。新 bundle 的 id 本就合法，重算结果不变。
+          themes: (parsed.themes ?? []).map((theme, index) => ({
+            ...theme,
+            id: themeId(record.id, index)
+          })),
+          activationEvents: parsed.activationEvents ?? [],
+          commands: (parsed.commands ?? []).map((item) => ({
+            ...item,
+            title: resolveNls(item.title, nls) ?? item.title
+          })),
+          keybindings: parsed.keybindings ?? [],
+          menus: parsed.menus ?? [],
+          viewContainers: (parsed.viewContainers ?? []).map((item) => ({
+            ...item,
+            title: resolveNls(item.title, nls) ?? item.title
+          })),
+          views: (parsed.views ?? []).map((item) => ({
+            ...item,
+            name: resolveNls(item.name, nls) ?? item.name
+          })),
+          configuration: (parsed.configuration ?? []).map((item) => ({
+            ...item,
+            description: resolveNls(item.description, nls) ?? item.description
+          })),
+          dependencies: parsed.dependencies ?? [],
+          extensionPack: parsed.extensionPack ?? []
+        });
+      }
     } catch {
       // 单个扩展的 bundle 损坏不影响其它扩展与编辑器启动。
     }
@@ -120,4 +200,18 @@ function isRecord(value: unknown): value is InstalledRecord {
     && typeof record.installedAt === 'number'
     && typeof record.bytes === 'number'
     && typeof record.sha256 === 'string';
+}
+
+/** 已安装扩展目录里的 package.nls*.json：让旧 bundle 也能显示正常标题。 */
+async function readInstalledNls(record: InstalledRecord): Promise<Record<string, string>> {
+  const nls: Record<string, string> = {};
+  const base = path.join(packageDir(record.id, record.version), 'extension');
+  for (const name of ['package.nls.json', 'package.nls.zh-CN.json', 'package.nls.zh-cn.json']) {
+    try {
+      Object.assign(nls, parseNls(await readFile(path.join(base, name), 'utf8')));
+    } catch {
+      // 没有该语言的 NLS：继续用已有的键。
+    }
+  }
+  return nls;
 }

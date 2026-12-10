@@ -94,9 +94,10 @@ export function DiffSidePane({ uri, text, ranges, gaps, revealLine, revealNonce,
         const snapshot = snapshotRef.current;
         monacoRef.current = monaco;
         model = monaco.editor.createModel(snapshot.text, languageFor(snapshot.uri));
+        // 主题是 Monaco 全局状态：省略 theme 继承当前全局主题，
+        // 否则打开差异视图就会把扩展主题重置成 vs-dark。
         editor = monaco.editor.create(host, {
           model,
-          theme: 'vs-dark',
           readOnly: true,
           // 只开 readOnly 只是拦住编辑；domReadOnly 才会给 textarea 加 readonly，
           // 输入法、读屏和「不可编辑」的可访问语义才对得上。

@@ -214,8 +214,8 @@ export const styles = stylex.create({
   // 已安装项的「管理」入口：小图标，不抢安装按钮的视觉重量。
   extensionManage: { flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '2px', color: tokens.muted, backgroundColor: 'transparent', borderWidth: 0, cursor: 'pointer', ':hover': { color: tokens.text } },
   extensionBadge: { flexShrink: 0, paddingInline: tokens.spacing1, borderRadius: '3px', backgroundColor: tokens.tab, color: tokens.muted, fontSize: '10px' },
-  // 右侧详情页：占满主区，关闭后回到编辑器。
-  extensionDetailsPane: { minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', padding: tokens.spacing3, gap: tokens.spacing2, overflowY: 'auto' },
+  // 右侧详情页：作为标签栏里的一个页签内容，占满标签栏下的那一行并自己滚动。
+  extensionDetailsPane: { minWidth: 0, minHeight: 0, display: 'flex', flexDirection: 'column', flexGrow: 1, padding: tokens.spacing3, gap: tokens.spacing2, overflowY: 'auto' },
   extensionDetailsHeader: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: tokens.spacing3 },
   extensionDetailsIdentity: { display: 'flex', alignItems: 'center', gap: tokens.spacing2, minWidth: 0 },
   extensionDetailsIcon: { width: '48px', height: '48px', flexShrink: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', borderRadius: '10px', color: tokens.text, fontSize: '22px', fontWeight: 600 },
@@ -225,7 +225,6 @@ export const styles = stylex.create({
   extensionDetailsMeta: { margin: '4px 0 0', fontSize: '12px', color: tokens.muted },
   extensionDetailsActions: { display: 'flex', alignItems: 'center', gap: tokens.spacing1, flexShrink: 0 },
   extensionPrimaryAction: { paddingBlock: '4px', paddingInline: tokens.spacing3, color: tokens.background, backgroundColor: tokens.accent, borderWidth: 0, borderRadius: '3px', cursor: 'pointer', fontSize: '12px' },
-  extensionDetailsClose: { display: 'flex', alignItems: 'center', justifyContent: 'center', padding: tokens.spacing1, color: tokens.muted, backgroundColor: 'transparent', borderWidth: 0, cursor: 'pointer', ':hover': { color: tokens.text } },
   extensionDetailsBody: { display: 'flex', flexDirection: 'column', gap: tokens.spacing1, maxWidth: '720px' },
   extensionDetailsSectionTitle: { margin: `${tokens.spacing2} 0 0`, fontSize: '13px', color: tokens.text },
   extensionDetailsText: { margin: 0, fontSize: '12px', lineHeight: 1.7, color: tokens.muted, overflowWrap: 'anywhere' },
@@ -270,10 +269,13 @@ export const styles = stylex.create({
     gridTemplateRows: '36px minmax(0, 1fr)',
     backgroundColor: tokens.background
   },
+  // Webview 是主区唯一内容：没有 Tabs 行，把整块高度都给它，
+  // 否则面板会被塞进 36px 的首轨，iframe 只剩约 150px 高、正文被裁成一条白条。
+  mainWebview: { gridTemplateRows: 'minmax(0, 1fr)' },
   // 双栏 diff 没有公共 Tabs 行：首轨给工作区，第二轨仅容纳可选的底部面板。
   mainDiffWorkspace: { gridTemplateRows: 'minmax(0, 1fr) auto' },
-  // 扩展详情占满主区，没有标签栏那一行。
-  mainDetails: { gridTemplateRows: 'minmax(0, 1fr)' },
+  // 有调试会话时多出一条紧凑工具栏：标签栏 / 工具栏 / 编辑器 / 底部面板。
+  mainDebug: { gridTemplateRows: '36px auto minmax(0, 1fr)' },
   toolbar: {
     display: 'flex',
     alignItems: 'center',
@@ -443,6 +445,18 @@ export const styles = stylex.create({
     overflow: 'hidden'
   },
   editor: { minHeight: 0, minWidth: 0 },
+  // 状态栏右端固定放「命令面板」入口，给 ⌘⇧P 一个可发现的落点。
+  statusCommands: {
+    marginLeft: 'auto',
+    paddingBlock: '1px',
+    paddingInline: tokens.spacing1,
+    color: tokens.muted,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    cursor: 'pointer',
+    fontSize: '12px',
+    ':hover': { color: tokens.text }
+  },
   // 非阻塞提示条：固定定位，既不占根网格的轨道，也不拦点击。
   toast: {
     position: 'fixed',
@@ -506,6 +520,137 @@ export const styles = stylex.create({
     display: 'flex',
     flexDirection: 'column'
   },
+  // 命令面板贴着上方出现，和居中的确认框不是同一种弹层。
+  commandPaletteContent: {
+    position: 'fixed',
+    top: '12vh',
+    left: '50%',
+    transform: 'translateX(-50%)',
+    width: 'min(560px, calc(100vw - 32px))',
+    maxHeight: '60vh',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacing2,
+    padding: tokens.spacing2,
+    color: tokens.text,
+    backgroundColor: tokens.panel,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: tokens.border,
+    borderRadius: '6px',
+    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.35)'
+  },
+  commandPaletteInput: {
+    width: '100%',
+    paddingBlock: '6px',
+    paddingInline: tokens.spacing2,
+    color: tokens.text,
+    backgroundColor: tokens.background,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: tokens.border,
+    borderRadius: '4px',
+    fontSize: '13px',
+    outline: 'none'
+  },
+  commandPaletteList: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    margin: 0,
+    padding: 0,
+    overflowY: 'auto',
+    listStyle: 'none'
+  },
+  commandPaletteItem: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing2,
+    width: '100%',
+    paddingBlock: '5px',
+    paddingInline: tokens.spacing2,
+    color: tokens.text,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderRadius: '3px',
+    textAlign: 'left',
+    cursor: 'pointer',
+    fontSize: '12px'
+  },
+  commandPaletteItemActive: { backgroundColor: tokens.elevated },
+  commandPaletteHint: { color: tokens.muted, fontSize: '11px' },
+  // 扩展视图：活动栏容器 → 侧栏分区 → 树行，三层各司其职。
+  extensionViews: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacing2,
+    padding: tokens.spacing2,
+    overflowY: 'auto',
+    minHeight: 0
+  },
+  extensionViewSection: { display: 'flex', flexDirection: 'column', gap: '1px' },
+  extensionViewHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: tokens.spacing1 },
+  extensionViewAction: {
+    paddingInline: tokens.spacing1,
+    color: tokens.muted,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    cursor: 'pointer',
+    fontSize: '11px',
+    ':hover': { color: tokens.text }
+  },
+  extensionViewTitle: {
+    margin: 0,
+    paddingBlock: '2px',
+    color: tokens.muted,
+    fontSize: '11px',
+    fontWeight: 600,
+    textTransform: 'uppercase',
+    letterSpacing: '0.04em'
+  },
+  extensionTreeRow: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    width: '100%',
+    paddingBlock: '2px',
+    paddingRight: tokens.spacing2,
+    color: tokens.text,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    textAlign: 'left',
+    cursor: 'pointer',
+    fontSize: '12px',
+    ':hover': { backgroundColor: tokens.elevated }
+  },
+  extensionTreeIcon: { flexShrink: 0, width: '10px', color: tokens.muted, fontSize: '10px' },
+  extensionTreeHint: { flexShrink: 0, marginLeft: 'auto', color: tokens.muted, fontSize: '11px' },
+  // Webview 占满主区：标题栏 + 沙箱 iframe。
+  webviewPanel: {
+    display: 'flex',
+    flexDirection: 'column',
+    flexGrow: 1,
+    minHeight: 0,
+    backgroundColor: tokens.background
+  },
+  webviewHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing2,
+    paddingBlock: tokens.spacing2,
+    paddingInline: tokens.spacing3,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: tokens.border
+  },
+  webviewFrame: {
+    flexGrow: 1,
+    width: '100%',
+    borderWidth: 0,
+    backgroundColor: '#ffffff'
+  },
   settingsBody: {
     display: 'grid',
     gridTemplateColumns: '160px minmax(0, 1fr)',
@@ -557,6 +702,10 @@ export const styles = stylex.create({
   },
   // 原生 checkbox 在深色主题下由 color-scheme 处理，这里只统一强调色与尺寸。
   settingsCheckbox: { width: '16px', height: '16px', cursor: 'pointer', accentColor: tokens.accent },
+  // 扩展设置：一个扩展一段，段内字段行直接复用通用设置那一套。
+  settingsSection: { display: 'flex', flexDirection: 'column', gap: tokens.spacing2 },
+  settingsSectionTitle: { margin: 0, fontSize: '13px', fontWeight: 600, color: tokens.text },
+  settingsEmpty: { margin: 0, fontSize: '12px', color: tokens.muted },
 
   // 集成终端：固定在编辑器下方的面板，自身不滚动（滚动交给 xterm）。
   terminalPanel: {
@@ -625,6 +774,99 @@ export const styles = stylex.create({
   },
   // 其余视图暂无数据源，给出诚实的空态而不是假内容。
   panelEmpty: { margin: 0, padding: tokens.spacing3, color: tokens.muted, fontSize: '12px' },
+  // 调试控制台：等宽字体 + 保留换行，长输出自己滚动。
+  panelOutput: {
+    margin: 0,
+    padding: tokens.spacing3,
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'auto',
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace',
+    fontSize: '12px',
+    lineHeight: 1.5,
+    whiteSpace: 'pre-wrap',
+    color: tokens.text
+  },
+  // 调试工具栏：夹在标签栏与编辑器之间的一条紧凑横条（约 32px）。
+  debugToolbar: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing2,
+    height: '32px',
+    boxSizing: 'border-box',
+    paddingInline: tokens.spacing3,
+    backgroundColor: tokens.panel,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: tokens.border
+  },
+  debugToolbarStatus: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    fontSize: '12px',
+    color: tokens.muted
+  },
+  debugToolbarActions: { display: 'flex', alignItems: 'center', gap: tokens.spacing1, flexShrink: 0 },
+  // 与工具栏同高的小按钮：复用 styles.button 的配色，只把内边距和字号收紧。
+  debugToolbarButton: {
+    paddingBlock: '2px',
+    paddingInline: tokens.spacing2,
+    fontSize: '12px',
+    ':disabled': { opacity: 0.45, cursor: 'default', backgroundColor: tokens.tab }
+  },
+  // 底部面板的「调试」页：调用栈 + 变量，整块自己滚动。
+  debugBody: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: tokens.spacing1,
+    flexGrow: 1,
+    minHeight: 0,
+    overflow: 'auto',
+    padding: tokens.spacing3,
+    fontSize: '12px'
+  },
+  debugSectionTitle: { margin: `${tokens.spacing1} 0 0`, fontSize: '11px', fontWeight: 600, color: tokens.muted },
+  debugFrames: { display: 'flex', flexDirection: 'column' },
+  debugFrame: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacing2,
+    width: '100%',
+    paddingBlock: '2px',
+    paddingInline: tokens.spacing2,
+    borderWidth: 0,
+    borderRadius: '3px',
+    backgroundColor: 'transparent',
+    color: tokens.text,
+    fontSize: '12px',
+    textAlign: 'left',
+    cursor: 'pointer',
+    ':hover': { backgroundColor: tokens.tab },
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
+  },
+  debugFrameActive: { backgroundColor: tokens.accentOverlay },
+  debugFrameName: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+  debugFrameSource: { marginInlineStart: 'auto', flexShrink: 0, color: tokens.muted, fontSize: '11px' },
+  debugScope: { display: 'flex', flexDirection: 'column', marginBottom: tokens.spacing1 },
+  debugScopeName: { margin: 0, fontSize: '11px', color: tokens.text },
+  debugVariable: {
+    display: 'flex',
+    alignItems: 'baseline',
+    gap: tokens.spacing2,
+    paddingInline: tokens.spacing2,
+    fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace'
+  },
+  debugVariableName: { flexShrink: 0, color: tokens.accent },
+  debugVariableValue: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    color: tokens.text
+  },
   // 面板区域 = 终端区 + 右侧终端列表（列表只在多终端时出现）。
   terminalBody: { display: 'flex', flexGrow: 1, minHeight: 0, overflow: 'hidden' },
   // 分屏时用 1px 间隙透出分隔线，避免再引入额外元素。

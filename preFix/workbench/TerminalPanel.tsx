@@ -9,6 +9,7 @@ import { styles } from '../styles/workbench.stylex';
 import { tokens } from '../styles/tokens.stylex';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { nextAfterClose } from './terminal-sessions';
+import type { DebugSessionState } from './debug-model';
 import { IconClose, IconMinus, IconPlus, IconSplit, IconTerminal, IconTrash } from './icons';
 
 export interface TerminalRequest {
@@ -16,7 +17,7 @@ export interface TerminalRequest {
   nonce: number;
 }
 
-type PanelView = 'problems' | 'output' | 'debug' | 'terminal';
+type PanelView = 'problems' | 'output' | 'debug' | 'debugConsole' | 'terminal';
 interface TerminalSession { id: string; title: string; profile: ShellProfile; }
 
 const MIN_HEIGHT = 60;
@@ -29,7 +30,8 @@ const SIDEBAR_MAX = 420;
 const PANEL_VIEWS: Array<{ id: PanelView; label: string }> = [
   { id: 'problems', label: '问题' },
   { id: 'output', label: '输出' },
-  { id: 'debug', label: '调试控制台' },
+  { id: 'debug', label: '调试' },
+  { id: 'debugConsole', label: '调试控制台' },
   { id: 'terminal', label: '终端' }
 ];
 
@@ -38,11 +40,12 @@ const PROFILES: Array<{ id: ShellProfile; label: string }> = [
   { id: 'zsh', label: 'zsh' }
 ];
 
-// 这三个视图在本编辑器里还没有数据源，如实给出空态，不摆假内容。
-const EMPTY_TEXT: Record<Exclude<PanelView, 'terminal'>, string> = {
+// 这几个视图在本编辑器里还没有数据源，如实给出空态，不摆假内容。
+// 「调试」页有自己的内容（调用栈/变量），不走这套空态文案。
+const EMPTY_TEXT: Record<Exclude<PanelView, 'terminal' | 'debug'>, string> = {
   problems: '当前没有检测到问题。',
   output: '暂无输出。',
-  debug: '调试控制台尚未接入。'
+  debugConsole: '调试控制台尚未接入。'
 };
 
 function profileLabel(profile: ShellProfile): string {
@@ -218,15 +221,87 @@ function TerminalSessionRow({ session, active, onSelect, onSplit, onClose }: {
   );
 }
 
-// 底部面板：视图切换（问题/输出/调试控制台/终端）+ 终端会话列表 + 可拖拽上边框。
-export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
+// 面板里的「调试」页：暂停时显示调用栈与变量，其余状态给一句如实的说明。
+function DebugBody({ debug, onSelectFrame }: {
+  debug: DebugSessionState | undefined;
+  onSelectFrame?: (frameId: number) => void;
+}): JSX.Element {
+  if (!debug?.session) return <p {...stylex.props(styles.panelEmpty)}>当前没有调试会话。</p>;
+  if (debug.status !== 'stopped') return <p {...stylex.props(styles.panelEmpty)}>调试会话运行中…</p>;
+
+  return (
+    <div {...stylex.props(styles.debugBody)}>
+      <p {...stylex.props(styles.debugSectionTitle)}>调用栈</p>
+      {debug.frames.length === 0 ? (
+        <p {...stylex.props(styles.panelEmpty)}>没有可用的调用栈。</p>
+      ) : (
+        <div {...stylex.props(styles.debugFrames)}>
+          {debug.frames.map((frame) => {
+            const selected = frame.id === debug.selectedFrameId;
+            return (
+              <button
+                key={frame.id}
+                type="button"
+                aria-current={selected}
+                {...stylex.props(styles.debugFrame, selected && styles.debugFrameActive)}
+                onClick={() => onSelectFrame?.(frame.id)}
+              >
+                <span {...stylex.props(styles.debugFrameName)}>{frame.name}</span>
+                <span {...stylex.props(styles.debugFrameSource)}>{`${baseName(frame.sourcePath)}:${frame.line}`}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <p {...stylex.props(styles.debugSectionTitle)}>变量</p>
+      {debug.scopes.length === 0 ? (
+        <p {...stylex.props(styles.panelEmpty)}>没有可用的变量。</p>
+      ) : (
+        debug.scopes.map((scope) => (
+          <div key={`${scope.name}:${scope.variablesReference}`} {...stylex.props(styles.debugScope)}>
+            <p {...stylex.props(styles.debugScopeName)}>{scope.name}</p>
+            {scope.variables.length === 0 ? (
+              <p {...stylex.props(styles.panelEmpty)}>（无）</p>
+            ) : (
+              scope.variables.map((variable) => (
+                <div key={`${variable.name}:${variable.variablesReference}`} {...stylex.props(styles.debugVariable)}>
+                  <span {...stylex.props(styles.debugVariableName)}>{variable.name}</span>
+                  <span {...stylex.props(styles.debugVariableValue)}>{variable.value.length > 0 ? variable.value : '—'}</span>
+                </div>
+              ))
+            )}
+          </div>
+        ))
+      )}
+    </div>
+  );
+}
+
+function baseName(path: string): string {
+  const index = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+  return index < 0 ? path : path.slice(index + 1);
+}
+
+// 底部面板：视图切换（问题/输出/调试/调试控制台/终端）+ 终端会话列表 + 可拖拽上边框。
+export function TerminalPanel({ root, request, adopt, debugLines = [], debug, fontSize, onClose, onNotice, onDebugFrame }: {
   root: { uri: string; grantId: string } | undefined;
   request?: TerminalRequest;
+  /** 扩展创建的终端：id 已由主进程建好，这里只登记标签并聚焦。 */
+  adopt?: { id: string; name: string; action: 'create' | 'show'; nonce: number };
+  /** 调试控制台的输出行（来自调试适配器的 output 事件）。 */
+  debugLines?: string[];
+  /** 调试会话状态：有会话或暂停时「调试」页才有内容。 */
+  debug?: DebugSessionState;
   fontSize: number;
   onClose: () => void;
   onNotice: (message: string) => void;
+  /** 点选某一帧：上层据此切换作用域与源码位置。 */
+  onDebugFrame?: (frameId: number) => void;
 }): JSX.Element | null {
   const [view, setView] = useState<PanelView>('terminal');
+  // 面板可以主动收起（关掉时不销毁终端进程，只是不显示）。
+  const [closed, setClosed] = useState(false);
   const [sessions, setSessions] = useState<TerminalSession[]>([]);
   const [activeId, setActiveId] = useState<string>();
   // panes 是当前可见的终端：1 个是普通视图，2 个是拆分视图。
@@ -238,6 +313,8 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
   // 列表宽度拖拽：手柄在列表左侧，往右拖 = 列表变窄。
   const sidebarDrag = useRef<{ x: number; width: number; current: number } | null>(null);
   const requestNonce = useRef(0);
+  // 扩展终端只登记一次；关闭标签时移出，允许扩展重新创建。
+  const adoptedIds = useRef(new Set<string>());
   // 拖拽期间用 ref 记最新值，避免 pointerup 读到尚未提交的 state。
   const drag = useRef<{ y: number; height: number; current: number } | null>(null);
 
@@ -272,6 +349,7 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
       setActiveId(id);
       setPanes(splitFrom ? [splitFrom, id] : [id]);
       setView('terminal');
+      setClosed(false);
     } catch (error) {
       onNotice(error instanceof Error ? error.message : '无法创建终端');
     }
@@ -288,6 +366,7 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
     selectionIntent.current += 1;
     dispose(id);
 
+    adoptedIds.current.delete(id);
     const next = nextAfterClose(sessions.map((session) => session.id), panes, activeIdRef.current, id);
     setSessions(sessions.filter((session) => session.id !== id));
     setPanes(next.panes);
@@ -302,13 +381,63 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
     setPanes([]);
     activeIdRef.current = undefined;
     setActiveId(undefined);
+    setClosed(true);
     onClose();
   };
+
+  // 没有终端时调试输出是唯一内容，默认落在「调试控制台」，而不是一片空终端。
+  // 暂停中不切走：「调试」页（调用栈/变量）此刻比输出更重要。
+  useEffect(() => {
+    if (sessions.length > 0 || debugLines.length === 0) return;
+    if (debug?.status === 'stopped') return;
+    setView('debugConsole');
+  }, [sessions.length, debugLines.length, debug?.status]);
+
+  // 状态变为「已暂停」时把面板重新打开：这是用户此刻唯一关心的地方。
+  useEffect(() => {
+    if (debug?.status === 'stopped') setClosed(false);
+  }, [debug?.status]);
+
+  // 页签只在没有终端时切过去，已有终端时不抢用户当前的选择。
+  useEffect(() => {
+    if (debug?.status !== 'stopped' || sessions.length > 0) return;
+    setView('debug');
+  }, [debug?.status, sessions.length]);
+
+  // 新会话（含会话结束后的下一次）也要把面板重新打开，否则「启动调试」看起来毫无反应。
+  useEffect(() => {
+    if (debug?.session) setClosed(false);
+  }, [debug?.session?.id]);
+
+  // 调试工具栏的「面板」按钮：把面板重新打开并落到「调试」页（暂停中误关后靠它回来）。
+  useEffect(() => {
+    const onShow = (): void => {
+      setClosed(false);
+      setView('debug');
+    };
+    window.addEventListener('debug.showPanel', onShow);
+    return () => window.removeEventListener('debug.showPanel', onShow);
+  }, []);
 
   const changeView = (nextView: PanelView): void => {
     selectionIntent.current += 1;
     setView(nextView);
   };
+
+  // 扩展终端：create 时补一个标签，show 时只切过去；同一 id 不重复登记。
+  useEffect(() => {
+    if (!adopt) return;
+    if (!adoptedIds.current.has(adopt.id)) {
+      adoptedIds.current.add(adopt.id);
+      setSessions((current) => [...current, { id: adopt.id, title: adopt.name || '扩展终端', profile: 'default' }]);
+    }
+    selectionIntent.current += 1;
+    activeIdRef.current = adopt.id;
+    setActiveId(adopt.id);
+    setPanes([adopt.id]);
+    setView('terminal');
+    setClosed(false);
+  }, [adopt?.nonce]);
 
   // 外部请求（右键「在集成终端中打开」）通过 nonce 触发一次新建.
   useEffect(() => {
@@ -374,7 +503,9 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
     event.preventDefault();
   };
 
-  if (sessions.length === 0) return null;
+  // 面板原本只跟着终端走；调试输出/调试会话没有终端也要能看见，否则第一次调试像是没反应。
+  if (closed) return null;
+  if (sessions.length === 0 && debugLines.length === 0 && !debug?.session) return null;
 
   const cwd = root?.uri ?? '';
   const activeProfile = sessions.find((session) => session.id === activeId)?.profile ?? 'default';
@@ -425,41 +556,44 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
           ))}
         </div>
 
-        {view === 'terminal' && (
-          <div {...stylex.props(styles.panelActions)}>
-            <button
-              type="button"
-              aria-label="新建终端"
-              title="新建终端"
-              {...stylex.props(styles.panelAction)}
-              onClick={() => void create(selectedProfile, cwd)}
-            >
-              <IconPlus size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="更多终端操作"
-              title="更多终端操作"
-              aria-haspopup="menu"
-              {...stylex.props(styles.panelAction)}
-              onClick={(event) => {
-                const rect = event.currentTarget.getBoundingClientRect();
-                setMenu({ x: rect.left, y: rect.bottom });
-              }}
-            >
-              <IconMinus size={14} />
-            </button>
-            <button
-              type="button"
-              aria-label="关闭面板"
-              title="关闭面板"
-              {...stylex.props(styles.panelAction)}
-              onClick={closePanel}
-            >
-              <IconClose />
-            </button>
-          </div>
-        )}
+        {/* 新建 / 更多只属于终端页；关闭面板对每个页签都成立，所以放在条件外面。 */}
+        <div {...stylex.props(styles.panelActions)}>
+          {view === 'terminal' && (
+            <>
+              <button
+                type="button"
+                aria-label="新建终端"
+                title="新建终端"
+                {...stylex.props(styles.panelAction)}
+                onClick={() => void create(selectedProfile, cwd)}
+              >
+                <IconPlus size={14} />
+              </button>
+              <button
+                type="button"
+                aria-label="更多终端操作"
+                title="更多终端操作"
+                aria-haspopup="menu"
+                {...stylex.props(styles.panelAction)}
+                onClick={(event) => {
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  setMenu({ x: rect.left, y: rect.bottom });
+                }}
+              >
+                <IconMinus size={14} />
+              </button>
+            </>
+          )}
+          <button
+            type="button"
+            aria-label="关闭面板"
+            title="关闭面板"
+            {...stylex.props(styles.panelAction)}
+            onClick={closePanel}
+          >
+            <IconClose />
+          </button>
+        </div>
       </div>
 
       {/* 终端常驻挂载、只按需隐藏：一旦卸载，xterm 实例与已输出的历史都会丢，
@@ -528,7 +662,13 @@ export function TerminalPanel({ root, request, fontSize, onClose, onNotice }: {
         )}
       </div>
 
-      {view !== 'terminal' && <p {...stylex.props(styles.panelEmpty)}>{EMPTY_TEXT[view]}</p>}
+      {view === 'debug' && <DebugBody debug={debug} onSelectFrame={onDebugFrame} />}
+      {view === 'debugConsole' && debugLines.length > 0 && (
+        <pre {...stylex.props(styles.panelOutput)}>{debugLines.join('')}</pre>
+      )}
+      {view !== 'terminal' && view !== 'debug' && !(view === 'debugConsole' && debugLines.length > 0) && (
+        <p {...stylex.props(styles.panelEmpty)}>{EMPTY_TEXT[view]}</p>
+      )}
 
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(undefined)} />

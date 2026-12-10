@@ -1,5 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
+import { useT } from '../i18n/I18nProvider';
 
 export function Toolbar({
   onOpenFile,
@@ -14,13 +15,14 @@ export function Toolbar({
   onSaveAs: () => void;
   onFind: () => void;
 }): JSX.Element {
+  const t = useT();
   return (
     <div {...stylex.props(styles.toolbar)}>
-      <button type="button" {...stylex.props(styles.button)} onClick={onOpenFile}>打开文件</button>
-      <button type="button" {...stylex.props(styles.button)} onClick={onOpenFolder}>打开文件夹</button>
-      <button type="button" {...stylex.props(styles.button)} onClick={onSave}>保存</button>
-      <button type="button" {...stylex.props(styles.button)} onClick={onSaveAs}>另存为</button>
-      <button type="button" {...stylex.props(styles.button)} onClick={onFind}>查找替换</button>
+      <button type="button" {...stylex.props(styles.button)} onClick={onOpenFile}>{t('toolbar.openFile')}</button>
+      <button type="button" {...stylex.props(styles.button)} onClick={onOpenFolder}>{t('toolbar.openFolder')}</button>
+      <button type="button" {...stylex.props(styles.button)} onClick={onSave}>{t('common.save')}</button>
+      <button type="button" {...stylex.props(styles.button)} onClick={onSaveAs}>{t('toolbar.saveAs')}</button>
+      <button type="button" {...stylex.props(styles.button)} onClick={onFind}>{t('toolbar.findReplace')}</button>
     </div>
   );
 }

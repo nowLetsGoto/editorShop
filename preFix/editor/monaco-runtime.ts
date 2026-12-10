@@ -5,6 +5,11 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
 import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController.js';
 import 'monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard.js';
 import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js';
+// editor.api 只带了 format 的服务层，`editor.action.formatDocument` 这个 action 在 formatActions 里。
+import 'monaco-editor/esm/vs/editor/contrib/format/browser/formatActions.js';
+// CodeLens 是可插拔贡献：不引的话 provider 注册了也不会渲染。
+// 它依赖的缓存服务必须在「服务集合初始化之前」注册，所以放在主包的 monaco-services。
+import 'monaco-editor/esm/vs/editor/contrib/codelens/browser/codelensController.js';
 // 语言着色同样按需贡献：不引就只有纯文本，没有高亮。
 import 'monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution.js';
 import 'monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js';

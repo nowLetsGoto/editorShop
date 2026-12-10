@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { IconClose } from './icons';
+import { useT } from '../i18n/I18nProvider';
 
 // 页签只认「一个 uri + 一个标题」，不关心背后是磁盘文件还是差异快照：
 // 差异视图与普通文件因此能混在同一个标签栏里，不必为它另造一套标签栏。
@@ -16,6 +17,7 @@ export function Tabs({ items, activeUri, onSelect, onClose }: {
   onSelect: (uri: string) => void;
   onClose: (uri: string) => void;
 }): JSX.Element {
+  const t = useT();
   return (
     <div role="tablist" {...stylex.props(styles.tabs)}>
       {items.map((item) => {
@@ -38,8 +40,8 @@ export function Tabs({ items, activeUri, onSelect, onClose }: {
             {/* 关闭按钮不能嵌在标签按钮里（button 套 button 是非法 HTML），所以标签本身是 div role=tab。 */}
             <button
               type="button"
-              aria-label={`关闭 ${item.title}`}
-              title="关闭"
+              aria-label={t('tabs.closeTab', { title: item.title })}
+              title={t('common.close')}
               {...stylex.props(styles.tabClose)}
               onClick={(event) => {
                 // 关闭不应该顺带激活这个标签。

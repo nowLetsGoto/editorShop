@@ -135,3 +135,26 @@ function asHttpsUrl(value: unknown): string | undefined {
     return undefined;
   }
 }
+
+/** 按扩展 id 精确取一条安装元数据；市场没有就返回 undefined。 */
+export async function fetchInstallRequest(id: string): Promise<{
+  id: string;
+  displayName: string;
+  publisher: string;
+  version: string;
+  description: string;
+  downloadUrl: string;
+} | undefined> {
+  const result = await searchExtensions({ query: id, size: 20, offset: 0 });
+  const match = result.items.find((entry) => entry.id.toLowerCase() === id.toLowerCase());
+  // 没有下载地址就没法装（例如市场只给了元数据），当作找不到处理。
+  if (!match?.downloadUrl) return undefined;
+  return {
+    id: match.id,
+    displayName: match.displayName,
+    publisher: match.publisher,
+    version: match.version,
+    description: match.description,
+    downloadUrl: match.downloadUrl
+  };
+}

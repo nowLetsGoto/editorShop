@@ -1,2 +1,16 @@
 import { AccessibleDialog } from '../ui/radix-boundary';
-export function ConflictDialog({ open, onOpenChange, onReload }: { open: boolean; onOpenChange: (open: boolean) => void; onReload: () => void }): JSX.Element { return <AccessibleDialog open={open} title="文件发生外部修改" onOpenChange={onOpenChange}><p>为避免覆盖其他工具的内容，请先选择如何处理。</p><button type="button" onClick={onReload}>重新载入磁盘内容</button></AccessibleDialog>; }
+import { useT } from '../i18n/I18nProvider';
+
+export function ConflictDialog({ open, onOpenChange, onReload }: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onReload: () => void;
+}): JSX.Element {
+  const t = useT();
+  return (
+    <AccessibleDialog open={open} title={t('dialog.conflictTitle')} onOpenChange={onOpenChange}>
+      <p>{t('dialog.conflictBody')}</p>
+      <button type="button" onClick={onReload}>{t('dialog.reloadFromDisk')}</button>
+    </AccessibleDialog>
+  );
+}

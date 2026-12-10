@@ -1,5 +1,18 @@
 export const PROTOCOL_VERSION = 1 as const;
 export type ProtocolVersion = typeof PROTOCOL_VERSION;
+
+// 显示语言：首批仅简体中文 / English，值为 BCP-47 标签。
+// 放在 shared：主进程校验、持久化归一、renderer Provider 共用同一份定义。
+export const SUPPORTED_LOCALES = ['zh-CN', 'en'] as const;
+export type LocaleId = (typeof SUPPORTED_LOCALES)[number];
+/** 现有用户升级后界面零变化，故默认仍是简体中文。 */
+export const DEFAULT_LOCALE: LocaleId = 'zh-CN';
+
+/** 白名单判定：拒绝非法值（例如未来新版写入的 ja），也拒绝非字符串。 */
+export function isLocaleId(value: unknown): value is LocaleId {
+  return value === 'zh-CN' || value === 'en';
+}
+
 export type Result<T> = { ok: true; data: T } | { ok: false; error: OperationError };
 export type OperationErrorCode = 'INVALID_REQUEST' | 'FORBIDDEN' | 'NOT_FOUND' | 'IO' | 'CONFLICT' | 'CANCELLED' | 'DECODE' | 'STALE';
 export interface OperationError { code: OperationErrorCode; message: string; operationId?: string; retryable: boolean; }
@@ -55,6 +68,8 @@ export interface Preferences {
   gitBlameInline: boolean;
   /** 编辑器失去焦点时自动保存，省掉「改完忘了存 → Git 面板看不到改动」。 */
   autoSave: AutoSaveMode;
+  /** 界面显示语言；切换后即时生效，不重启、不弹 Toast。 */
+  locale: LocaleId;
 }
 
 // 默认值放在 shared：主进程回退与 renderer 首帧都用同一份，避免两处各写一套而漂移。
@@ -65,7 +80,8 @@ export const defaultPreferences: Preferences = {
   tabSize: 4,
   theme: 'default',
   gitBlameInline: true,
-  autoSave: 'onBlur'
+  autoSave: 'onBlur',
+  locale: DEFAULT_LOCALE
 };
 
 // 剪贴板文本：粘贴走主进程读取（Electron 下 renderer 的 navigator.clipboard 不可靠）。
@@ -84,6 +100,13 @@ export interface TerminalCreateResult { id: string; }
 export interface TerminalWriteRequest { id: string; data: string; }
 export interface TerminalResizeRequest { id: string; cols: number; rows: number; }
 export interface TerminalExitEvent { id: string; code: number; }
+
+/** 扩展创建的终端：create 时渲染层要加标签，show 时只切过去。 */
+export interface ExtensionTerminalEvent {
+  id: string;
+  name: string;
+  action: 'create' | 'show';
+}
 
 // 文件树条目操作契约：剪贴板指的是「文件条目本身」，不是路径文本。
 export type EntryPathMode = 'absolute' | 'relative';
@@ -158,6 +181,208 @@ export interface DeclarativeLanguage {
   extensions: string[];
   configuration?: string;
 }
+export interface ExtensionCommandContribution {
+  command: string;
+  title: string;
+}
+
+export interface ExtensionConfigurationProperty {
+  /** 完整键，例如 `demo.enabled`。 */
+  key: string;
+  type: string;
+  default?: unknown;
+  description?: string;
+  /** 可选值列表：有值时界面渲染成下拉框，写入也必须在其中。 */
+  enum?: string[];
+}
+
+/**
+ * 一个扩展在设置界面里的整段配置。
+ * 值只回填用户真正写过的键，缺省项由界面用 default 兜底，
+ * 这样「恢复默认」不需要额外存一个空值。
+ */
+export interface ExtensionSettingsSection {
+  id: string;
+  displayName: string;
+  properties: ExtensionConfigurationProperty[];
+  /** 用户已保存的值；没有的键不回填，界面用 default 兜底。 */
+  values: Record<string, unknown>;
+}
+
+/** 用户修改单个配置项：value 只允许布尔 / 数字 / 字符串（本轮不支持数组与对象）。 */
+export interface ExtensionSettingUpdateRequest {
+  id: string;
+  key: string;
+  value: unknown;
+}
+
+export interface ExtensionMenuContribution {
+  /** 目前只处理命令面板与视图标题两处。 */
+  menu: 'commandPalette' | 'view/title' | 'editor/context' | 'explorer/context';
+  command: string;
+  when?: string;
+}
+
+export interface ExtensionKeybinding {
+  command: string;
+  /** 默认组合键，如 `ctrl+shift+p`。 */
+  key: string;
+  /** macOS 专用组合键；缺省时沿用 key。 */
+  mac?: string;
+}
+
+/** 活动栏里的视图容器（viewsContainers.activitybar）。 */
+export interface ExtensionViewContainer {
+  id: string;
+  title: string;
+}
+
+/** 容器里的一个视图（contributes.views）。 */
+export interface ExtensionView {
+  id: string;
+  containerId: string;
+  name: string;
+}
+
+/** 树节点：handle 是从根到该节点的索引路径，请求子节点时原样传回。 */
+export interface ExtensionTreeNode {
+  handle: number[];
+  label: string;
+  description?: string;
+  tooltip?: string;
+  collapsible: boolean;
+  command?: string;
+}
+
+/** 扩展提供的语言能力。position 用 1 基行/列，和 Monaco 一致。 */
+export type ExtensionLanguageFeature = 'completion' | 'hover' | 'definition';
+
+export interface ExtensionLanguageRequest {
+  kind: ExtensionLanguageFeature;
+  languageId: string;
+  uri: string;
+  text: string;
+  position: { line: number; column: number };
+}
+
+export interface ExtensionCompletionItem {
+  label: string;
+  kind?: number;
+  detail?: string;
+  documentation?: string;
+  insertText?: string;
+}
+
+export interface ExtensionHover {
+  contents: string;
+  range?: { startLine: number; startColumn: number; endLine: number; endColumn: number };
+}
+
+export interface ExtensionLocation {
+  uri: string;
+  line: number;
+  column: number;
+}
+
+/** 三种能力共用一个返回结构：只填对应字段，渲染层各取所需。 */
+export interface ExtensionLanguageResult {
+  completions: ExtensionCompletionItem[];
+  hover?: ExtensionHover;
+  definitions: ExtensionLocation[];
+}
+
+/** 诊断：行列都用 1 基，直接对应 Monaco 的 Marker。 */
+export interface ExtensionDiagnostic {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  message: string;
+  severity: 'error' | 'warning' | 'info' | 'hint';
+}
+
+export interface ExtensionCodeLens {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  command: string;
+  title: string;
+}
+
+/** 当前编辑器快照：扩展的 window.activeTextEditor 由它构造。 */
+export interface ActiveEditorState {
+  uri: string;
+  languageId: string;
+  text: string;
+  selection: { line: number; column: number };
+}
+
+export interface ExtensionDecorationOptions {
+  backgroundColor?: string;
+  color?: string;
+  border?: string;
+  borderColor?: string;
+  isWholeLine?: boolean;
+  overviewRulerColor?: string;
+  before?: { contentText: string; color?: string; margin?: string };
+  after?: { contentText: string; color?: string; margin?: string };
+}
+
+export interface ExtensionDecorationRange {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+}
+
+/** 宿主向渲染层发起的交互请求：QuickPick / InputBox / 带按钮的消息框。 */
+export interface ExtensionQuickPickItem {
+  label: string;
+  description?: string;
+  detail?: string;
+}
+
+/** 扩展发起的文本编辑：1 基行列，newText 为替换内容。 */
+export interface ExtensionTextEdit {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  newText: string;
+}
+
+/** 调试会话事件：主进程转发给渲染层的调试控制台。 */
+export type DebugEventDto =
+  | { kind: 'started'; session: { id: string; type: string; name: string } }
+  | { kind: 'output'; sessionId: string; category: string; text: string }
+  /** threadId 由适配器给出时一并带上：渲染层据此直接取调用栈，省一次 threads 往返。 */
+  | { kind: 'stopped'; sessionId: string; reason: string; threadId?: number }
+  | { kind: 'continued'; sessionId: string }
+  | { kind: 'terminated'; sessionId: string };
+
+/** 用户输入同步：宿主据此触发 onDidChangeTextDocument（扩展自己的编辑不走这条）。 */
+export interface DocumentChangeNotice {
+  uri: string;
+  text: string;
+  changes: ExtensionTextEdit[];
+}
+
+/** 保存生命周期：willSave 可让扩展先改正文（格式化），didSave 只通知。 */
+export interface DocumentSaveNotice {
+  uri: string;
+  text: string;
+  /** 1=手动 2=延迟自动 3=失焦自动（对应 TextDocumentSaveReason）。 */
+  reason: 1 | 2 | 3;
+}
+
+export type ExtensionRequestPayload =
+  | { kind: 'quickPick'; items: ExtensionQuickPickItem[]; placeholder?: string }
+  | { kind: 'inputBox'; prompt?: string; placeholder?: string; value?: string; password?: boolean }
+  | { kind: 'message'; level: 'info' | 'warning' | 'error'; text: string; items: string[] }
+  // 编辑落到打开着的缓冲区：渲染层应用后把新全文回传，宿主据此更新文档快照。
+  | { kind: 'applyEdit'; uri: string; edits: ExtensionTextEdit[] };
+
 export interface DeclarativeBundle {
   id: string;
   themes: DeclarativeTheme[];
@@ -167,7 +392,69 @@ export interface DeclarativeBundle {
   executable: boolean;
   /** 相对扩展根目录的入口文件；有值才可被宿主加载。 */
   mainEntry?: string;
+  /** 激活事件；空数组按 onStartupFinished 处理（与 VS Code 1.74+ 的默认语义一致）。 */
+  activationEvents: string[];
+  /** 清单里声明的命令：扩展没激活也能先列出来。 */
+  commands: ExtensionCommandContribution[];
+  /** 清单里声明的快捷键。 */
+  keybindings: ExtensionKeybinding[];
+  /** 菜单贡献；命令面板可见性与视图标题按钮都由它推导。 */
+  menus: ExtensionMenuContribution[];
+  /** 活动栏视图容器。 */
+  viewContainers: ExtensionViewContainer[];
+  /** 容器里的视图；渲染层按 containerId 分组。 */
+  views: ExtensionView[];
+  /** 扩展声明的配置项；默认值也在这里。 */
+  configuration: ExtensionConfigurationProperty[];
+  /** extensionDependencies：必须先装、先激活的扩展。 */
+  dependencies: string[];
+  /** extensionPack：扩展包，语义上等同依赖，一起装。 */
+  extensionPack: string[];
 }
+
+// 运行状态与「是否安装」是两件事：装上了不等于跑得起来。
+export type ExtensionRuntimeStatus = 'inactive' | 'activating' | 'active' | 'failed';
+
+export interface ExtensionRuntimeState {
+  id: string;
+  status: ExtensionRuntimeStatus;
+  /** 激活后真正注册上的命令。 */
+  commands: string[];
+  error?: string;
+}
+
+/** 扩展写入状态栏的项；由宿主转发，渲染层只负责显示。 */
+export interface ExtensionStatusItem {
+  /** `${extensionId}:${itemId}`，用于更新与去重。 */
+  id: string;
+  extensionId: string;
+  text: string;
+  tooltip?: string;
+  command?: string;
+  alignment: 'left' | 'right';
+  priority: number;
+}
+
+/** 宿主 → 渲染层的事件：状态栏项、消息提示、树数据、诊断、装饰与 Webview。 */
+export type ExtensionHostEvent =
+  | { type: 'statusBar'; extensionId: string; items: ExtensionStatusItem[] }
+  | { type: 'message'; extensionId: string; level: 'info' | 'warning' | 'error'; text: string }
+  | { type: 'treeChanged'; viewId: string }
+  | { type: 'diagnostics'; extensionId: string; uri: string; items: ExtensionDiagnostic[] }
+  | {
+    type: 'decorations';
+    extensionId: string;
+    uri: string;
+    typeId: string;
+    options: ExtensionDecorationOptions;
+    ranges: ExtensionDecorationRange[];
+  }
+  | { type: 'webview'; action: 'create'; panelId: string; title: string }
+  | { type: 'webview'; action: 'html'; panelId: string; html: string }
+  | { type: 'webview'; action: 'message'; panelId: string; message: unknown }
+  | { type: 'webview'; action: 'dispose'; panelId: string }
+  | { type: 'webview'; action: 'reveal'; panelId: string }
+  | { type: 'request'; requestId: string; extensionId: string; payload: ExtensionRequestPayload };
 
 // Git 集成：主进程调用本机 git CLI，renderer 只拿结构化结果。
 // 路径一律是「仓库相对路径」，用 / 分隔；绝对路径只在申请授权时出现。

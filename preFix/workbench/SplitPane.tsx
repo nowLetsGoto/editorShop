@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, typ
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { clampWidth } from './split-pane-width';
+import { useT } from '../i18n/I18nProvider';
 
 const MIN_WIDTH = 0;
 const MAX_WIDTH = 560;
@@ -16,6 +17,7 @@ export function SplitPane({ left, right, initialWidth = DEFAULT_WIDTH, collapsed
   collapsed?: boolean;
   onCollapsedChange?: (collapsed: boolean) => void;
 }): JSX.Element {
+  const t = useT();
   const [width, setWidth] = useState(() => clampWidth(collapsed ? 0 : initialWidth, MIN_WIDTH, MAX_WIDTH));
   const drag = useRef<{ pointerX: number; startWidth: number; width: number } | null>(null);
   const paneStyle = stylex.props(styles.splitPane);
@@ -78,7 +80,7 @@ export function SplitPane({ left, right, initialWidth = DEFAULT_WIDTH, collapsed
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="调整侧边栏宽度"
+        aria-label={t('workbench.sidebarResize')}
         aria-valuenow={width}
         aria-valuemin={MIN_WIDTH}
         aria-valuemax={MAX_WIDTH}

@@ -9,7 +9,9 @@ import {
   saveInstalled,
   type InstalledRecord
 } from './extension-store';
+import { missingDependencies } from './dependencies';
 import { readDeclarativeBundle } from './manifest';
+import type { DeclarativeBundle } from '../../shared/protocol';
 import { readZipEntries } from './zip';
 
 // 安装 = 从公共 Open VSX 下载 VSIX 并保存到 userData/extensions。
@@ -37,7 +39,42 @@ export function isAllowedDownloadUrl(value: string): boolean {
   }
 }
 
+// 依赖最多再追三层：避免一个环或超长链条把安装拖成无限循环。
+const MAX_DEPENDENCY_DEPTH = 3;
+
+/** 装一个扩展；顺带把它缺的依赖也装上（依赖本身可能还有依赖）。 */
+export async function installExtensionWithDependencies(
+  request: InstallRequest,
+  resolve: (id: string) => Promise<InstallRequest | undefined>
+): Promise<InstalledRecord> {
+  const root = await installOne(request);
+  const installed = new Set((await listInstalled()).map((item) => item.id));
+  let queue = missingDependencies(root.bundle, root.record.id, installed).map((id) => ({ id, depth: 1 }));
+
+  while (queue.length > 0) {
+    const next: Array<{ id: string; depth: number }> = [];
+    for (const item of queue) {
+      if (installed.has(item.id) || item.depth > MAX_DEPENDENCY_DEPTH) continue;
+      // 市场里找不到就跳过：激活时会明确报「缺少依赖」，安装阶段不因此失败。
+      const meta = await resolve(item.id).catch(() => undefined);
+      if (!meta) continue;
+      const child = await installOne(meta).catch(() => undefined);
+      if (!child) continue;
+      installed.add(child.record.id);
+      for (const dep of missingDependencies(child.bundle, child.record.id, installed)) {
+        next.push({ id: dep, depth: item.depth + 1 });
+      }
+    }
+    queue = next;
+  }
+  return root.record;
+}
+
 export async function installExtension(request: InstallRequest): Promise<InstalledRecord> {
+  return (await installOne(request)).record;
+}
+
+async function installOne(request: InstallRequest): Promise<{ record: InstalledRecord; bundle: DeclarativeBundle }> {
   if (!isValidExtensionId(request.id) || !isValidVersion(request.version)) {
     throw new Error('扩展标识或版本无效');
   }
@@ -61,7 +98,7 @@ export async function installExtension(request: InstallRequest): Promise<Install
   };
 
   await saveInstalled(record, bundle, entries);
-  return record;
+  return { record, bundle };
 }
 
 export async function uninstallExtension(id: string): Promise<void> {

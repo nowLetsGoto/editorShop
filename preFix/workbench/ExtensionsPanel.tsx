@@ -9,7 +9,7 @@ interface ExtensionsPanelProps {
   extensions: ExtensionSummary[];
   installed: InstalledExtensionDto[];
   pendingId?: string;
-  statusById?: Record<string, 'active' | 'host-required' | 'installed'>;
+  statusById?: Record<string, 'active' | 'failed' | 'host-required' | 'installed'>;
   query: string;
   status: MarketStatus;
   errorMessage?: string;
@@ -20,7 +20,7 @@ interface ExtensionsPanelProps {
 }
 
 // 只负责左侧「市场列表」：搜索、状态、安装/卸载、选中。
-// 详情由右侧主区渲染，这里不再嵌套第二套详情页。
+// 详情在右侧标签栏里作为页签打开，这里不再嵌套第二套详情页。
 export function ExtensionsPanel({
   extensions, installed, query, status, errorMessage, selectedId, pendingId, statusById = {}, onQueryChange, onInstall, onSelect
 }: ExtensionsPanelProps): JSX.Element {

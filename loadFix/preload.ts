@@ -8,6 +8,15 @@ import type {
   ExtensionInstallRequest,
   ExtensionSearchRequest,
   ExtensionSearchResult,
+  ExtensionHostEvent,
+  ExtensionCodeLens,
+  ActiveEditorState,
+  ExtensionLanguageRequest,
+  ExtensionLanguageResult,
+  ExtensionRuntimeState,
+  ExtensionSettingsSection,
+  ExtensionSettingUpdateRequest,
+  ExtensionTreeNode,
   DeclarativeBundle,
   InstalledExtensionDto,
   ExternalChange,
@@ -42,6 +51,11 @@ import type {
   SearchRequest,
   TerminalCreateRequest,
   TerminalCreateResult,
+  DebugEventDto,
+  DocumentChangeNotice,
+  DocumentSaveNotice,
+  ExtensionTerminalEvent,
+  ExtensionTextEdit,
   TerminalExitEvent,
   TerminalResizeRequest,
   TerminalWriteRequest,
@@ -91,6 +105,51 @@ const api = {
     ipcRenderer.invoke('editor.installExtension', payload),
   uninstallExtension: (id: string): Promise<void> =>
     ipcRenderer.invoke('editor.uninstallExtension', { id }),
+  activateExtension: (payload: { id: string; workspaceRoot?: string }): Promise<ExtensionRuntimeState> =>
+    ipcRenderer.invoke('editor.activateExtension', payload),
+  listExtensionSettings: (): Promise<ExtensionSettingsSection[]> =>
+    ipcRenderer.invoke('editor.listExtensionSettings'),
+  updateExtensionSetting: (payload: ExtensionSettingUpdateRequest): Promise<{ values: Record<string, unknown> }> =>
+    ipcRenderer.invoke('editor.updateExtensionSetting', payload),
+  listExtensionRuntime: (): Promise<ExtensionRuntimeState[]> =>
+    ipcRenderer.invoke('editor.listExtensionRuntime'),
+  runExtensionCommand: (command: string): Promise<{ messages: string[] }> =>
+    ipcRenderer.invoke('editor.runExtensionCommand', { command }),
+  readExtensionTree: (viewId: string, handle: number[]): Promise<ExtensionTreeNode[]> =>
+    ipcRenderer.invoke('editor.extensionTree', { viewId, handle }),
+  requestLanguage: (payload: ExtensionLanguageRequest): Promise<ExtensionLanguageResult> =>
+    ipcRenderer.invoke('editor.languageRequest', payload),
+  requestCodeLens: (payload: { languageId: string; uri: string; text: string }): Promise<ExtensionCodeLens[]> =>
+    ipcRenderer.invoke('editor.codeLens', payload),
+  formatDocument: (payload: {
+    languageId: string;
+    uri: string;
+    text: string;
+    tabSize: number;
+    insertSpaces: boolean;
+  }): Promise<ExtensionTextEdit[]> => ipcRenderer.invoke('editor.formatDocument', payload),
+  setActiveEditor: (state: ActiveEditorState | null): Promise<void> =>
+    ipcRenderer.invoke('editor.setActiveEditor', state),
+  postWebviewMessage: (panelId: string, message: unknown): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.webviewMessage', { panelId, message }),
+  disposeWebview: (panelId: string): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.disposeWebview', { panelId }),
+  respondExtensionRequest: (requestId: string, result: unknown): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.respondExtensionRequest', { requestId, result }),
+  updateEditorSelection: (uri: string, line: number, column: number): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.updateEditorSelection', { uri, line, column }),
+  notifyDocumentChanged: (notice: DocumentChangeNotice): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.documentChanged', notice),
+  notifyWillSave: (notice: DocumentSaveNotice): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.willSaveDocument', notice),
+  notifyDocumentSaved: (notice: DocumentSaveNotice): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.documentSaved', notice),
+  onExtensionEvent(listener: (event: ExtensionHostEvent) => void): () => void {
+    const channel = 'editor.extension.event';
+    const callback = (_event: Electron.IpcRendererEvent, value: ExtensionHostEvent): void => listener(value);
+    ipcRenderer.on(channel, callback);
+    return () => ipcRenderer.removeListener(channel, callback);
+  },
   gitStatus: (payload: GitRootRequest): Promise<GitStatus> =>
     ipcRenderer.invoke('editor.gitStatus', payload),
   gitDiff: (payload: GitDiffRequest): Promise<GitDiffResult> =>
@@ -132,6 +191,23 @@ const api = {
     const callback = (_event: Electron.IpcRendererEvent, chunk: string): void => listener(chunk);
     ipcRenderer.on(channel, callback);
     return () => ipcRenderer.removeListener(channel, callback);
+  },
+  onDebugEvent(listener: (event: DebugEventDto) => void): () => void {
+    const callback = (_event: Electron.IpcRendererEvent, value: DebugEventDto): void => listener(value);
+    ipcRenderer.on('editor.debugEvent', callback);
+    return () => ipcRenderer.removeListener('editor.debugEvent', callback);
+  },
+  debugRequest: (payload: {
+    sessionId: string;
+    command: string;
+    arguments?: Record<string, unknown>;
+  }): Promise<unknown> => ipcRenderer.invoke('editor.debugRequest', payload),
+  debugStop: (payload: { sessionId: string }): Promise<{ ok: boolean }> =>
+    ipcRenderer.invoke('editor.debugStop', payload),
+  onExtensionTerminal(listener: (event: ExtensionTerminalEvent) => void): () => void {
+    const callback = (_event: Electron.IpcRendererEvent, value: ExtensionTerminalEvent): void => listener(value);
+    ipcRenderer.on('editor.extensionTerminal', callback);
+    return () => ipcRenderer.removeListener('editor.extensionTerminal', callback);
   },
   onTerminalExit(id: string, listener: (event: TerminalExitEvent) => void): () => void {
     const channel = `editor.terminal.exit.${id}`;

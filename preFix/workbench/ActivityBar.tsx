@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
+import { useT } from '../i18n/I18nProvider';
+import { tCount } from '../i18n/translate';
 
 export interface ActivityItem {
   id: string;
@@ -19,12 +21,13 @@ export function ActivityBar({ items, footerItems = [] }: {
   items: ActivityItem[];
   footerItems?: ActivityItem[];
 }): JSX.Element {
+  const t = useT();
   const renderItem = (item: ActivityItem): JSX.Element => (
     <button
       key={item.id}
       type="button"
       aria-pressed={item.active}
-      aria-label={item.badge ? `${item.label}（${item.badge} 项改动）` : item.label}
+      aria-label={item.badge ? tCount(t, 'activityBar.badge', item.badge, { label: item.label }) : item.label}
       title={item.label}
       {...stylex.props(styles.activityButton, item.active && styles.activityButtonActive)}
       onClick={(event) => item.onSelect(event.currentTarget)}
@@ -40,7 +43,7 @@ export function ActivityBar({ items, footerItems = [] }: {
   );
 
   return (
-    <nav aria-label="活动栏" {...stylex.props(styles.activityBar)}>
+    <nav aria-label={t('activityBar.label')} {...stylex.props(styles.activityBar)}>
       {items.map(renderItem)}
       {footerItems.length > 0 && <div {...stylex.props(styles.activityBarSpacer)} />}
       {footerItems.map(renderItem)}

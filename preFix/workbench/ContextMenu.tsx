@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { IconChevronRight } from './icons';
+import { useT } from '../i18n/I18nProvider';
 
 export interface ContextMenuItem {
   id: string;
@@ -26,6 +27,7 @@ export function ContextMenu({ x, y, items, onClose }: {
   items: ContextMenuItem[];
   onClose: () => void;
 }): JSX.Element {
+  const t = useT();
   const ref = useRef<HTMLDivElement>(null);
   const [position, setPosition] = useState({ left: x, top: y });
   // 记录展开的子菜单：它是根菜单的子节点，鼠标移进去不会触发根菜单的 mouseleave。
@@ -91,7 +93,7 @@ export function ContextMenu({ x, y, items, onClose }: {
     <div
       ref={ref}
       role="menu"
-      aria-label="菜单"
+      aria-label={t('common.menu')}
       {...stylex.props(styles.contextMenu)}
       style={{ left: position.left, top: position.top }}
       onMouseLeave={() => setOpenSubmenu(undefined)}
@@ -140,7 +142,7 @@ export function ContextMenu({ x, y, items, onClose }: {
       ))}
 
       {openSubmenu && (
-        <div role="menu" aria-label="子菜单" {...stylex.props(styles.contextSubmenu)} style={{ top: openSubmenu.top }}>
+        <div role="menu" aria-label={t('common.submenu')} {...stylex.props(styles.contextSubmenu)} style={{ top: openSubmenu.top }}>
           {openSubmenu.items.map((item) => item.separator ? (
             <div key={item.id} role="separator" {...stylex.props(styles.contextMenuSeparator)} />
           ) : (

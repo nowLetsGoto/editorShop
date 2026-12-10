@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentController } from '../core/document-controller';
 import type { EditorCommand, MonacoAdapter } from '../editor/monaco-adapter';
-import type { BlameSource, GitBlameLine, GitLineRange, Preferences } from '../../shared/protocol';
+import type { BlameSource, ExtensionTextEdit, GitBlameLine, GitLineRange, Preferences } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
-import { ContextMenu } from './ContextMenu';
+import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { buildEditorMenu } from './editor-context-menu';
 import type { ScrollLink } from './scroll-sync';
 import type { DiffGap } from './diff-gap';
@@ -26,7 +26,7 @@ export type BlameProvider = (
   revision?: string
 ) => Promise<GitBlameLine | null>;
 
-export function EditorPane({ document, reveal, revealLine, revealNonce, preferences, blame, diffRanges, diffGaps, fillAvailableSpace = false, scrollLink, onBlur }: {
+export function EditorPane({ document, reveal, revealLine, revealNonce, preferences, blame, diffRanges, diffGaps, breakpoints, executionLine, fillAvailableSpace = false, scrollLink, onBlur, onSelectionChange, onContentChange, onToggleBreakpoint, extensionActions = [] }: {
   document: DocumentController | undefined;
   reveal?: RevealTarget;
   /** 只把视图滚到这一行（不动光标、不抢焦点）：差异双栏打开时两侧对齐用。 */
@@ -39,12 +39,24 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
   diffRanges?: GitLineRange[];
   /** 「改动前」多出来的行：在这一侧补斜线占位，两侧总高才对齐。 */
   diffGaps?: DiffGap[];
+  /** 该文件的断点行号（1 基）；由调试状态决定，编辑器只负责画红点。 */
+  breakpoints?: number[];
+  /** 当前暂停在这一行（1 基）：整行高亮，undefined 表示不标。 */
+  executionLine?: number;
   /** Let the editor host fill an enclosing flex column, used by the nested diff group only. */
   fillAvailableSpace?: boolean;
   /** 与只读快照共享滚动（差异双栏用）。 */
   scrollLink?: ScrollLink;
   /** 编辑器失去焦点：上层据此自动保存。 */
   onBlur?: (document: DocumentController) => void;
+  /** 扩展通过 menus.editor/context 贡献的动作。 */
+  extensionActions?: ContextMenuItem[];
+  /** 光标位置变化（1 基）：上层据此同步给扩展。 */
+  onSelectionChange?: (line: number, column: number) => void;
+  /** 内容变化（1 基范围）：上层去抖后把用户输入同步给扩展。 */
+  onContentChange?: (changes: ExtensionTextEdit[]) => void;
+  /** 点击断点栏：上层据此增删断点（行号 1 基）。 */
+  onToggleBreakpoint?: (line: number) => void;
 }): JSX.Element {
   const containerRef = useRef<HTMLDivElement>(null);
   const adapterRef = useRef<MonacoAdapter | undefined>(undefined);
@@ -68,6 +80,17 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
   scrollLinkRef.current = scrollLink;
   const onBlurRef = useRef(onBlur);
   onBlurRef.current = onBlur;
+  const onSelectionChangeRef = useRef(onSelectionChange);
+  onSelectionChangeRef.current = onSelectionChange;
+  const onContentChangeRef = useRef(onContentChange);
+  onContentChangeRef.current = onContentChange;
+  // 断点与执行行同样可能在 attach 完成前就下发：先存 ref，建好编辑器再补。
+  const breakpointsRef = useRef(breakpoints);
+  breakpointsRef.current = breakpoints;
+  const executionLineRef = useRef(executionLine);
+  executionLineRef.current = executionLine;
+  const onToggleBreakpointRef = useRef(onToggleBreakpoint);
+  onToggleBreakpointRef.current = onToggleBreakpoint;
 
   useEffect(() => {
     const element = containerRef.current;
@@ -76,7 +99,9 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
     let disposed = false;
     let openFind: (() => void) | undefined;
     const onFind = (): void => openFind?.();
+    const onFormat = (): void => adapterRef.current?.format();
     window.addEventListener('editor.find', onFind);
+    window.addEventListener('editor.format', onFormat);
 
     void import('../editor/monaco-adapter').then(({ MonacoAdapter: Adapter }) => {
       if (disposed) return;
@@ -89,15 +114,25 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
       adapter.setDiffGaps(diffGapsRef.current);
       adapter.setScrollLink(scrollLinkRef.current);
       adapter.setBlurHandler(() => onBlurRef.current?.(document));
+      adapter.setSelectionHandler((line, column) => onSelectionChangeRef.current?.(line, column));
+      adapter.setChangeHandler((changes) => onContentChangeRef.current?.(changes));
+      adapter.setBreakpoints(breakpointsRef.current ?? []);
+      adapter.setExecutionLine(executionLineRef.current);
+      adapter.setBreakpointHandler(onToggleBreakpointRef.current
+        ? (line) => onToggleBreakpointRef.current?.(line)
+        : undefined);
       if (revealLineRef.current !== undefined) adapter.revealLine(revealLineRef.current);
       applyReveal(adapter, document.uri, revealRef.current);
-    }).catch(() => {
+    }).catch((error: unknown) => {
+      // 吞掉原因会让人无从排查；至少把真实错误留在控制台。
+      console.error('Monaco 编辑器加载失败', error);
       if (!disposed) element.textContent = 'Monaco 编辑器加载失败';
     });
 
     return () => {
       disposed = true;
       window.removeEventListener('editor.find', onFind);
+      window.removeEventListener('editor.format', onFormat);
       adapterRef.current?.dispose();
       adapterRef.current = undefined;
     };
@@ -138,6 +173,23 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
   useEffect(() => {
     adapterRef.current?.setDiffGaps(diffGaps);
   }, [diffGaps]);
+
+  // 断点变化只换装饰，不重建编辑器（重建会丢光标与撤销栈）。
+  useEffect(() => {
+    adapterRef.current?.setBreakpoints(breakpoints ?? []);
+  }, [breakpoints]);
+
+  // 当前执行行同理：继续运行后会被上层置为 undefined，这里随之清空高亮。
+  useEffect(() => {
+    adapterRef.current?.setExecutionLine(executionLine);
+  }, [executionLine]);
+
+  // 断点回调可能随文件切换变化：重新订阅即可，不必重建编辑器。
+  useEffect(() => {
+    adapterRef.current?.setBreakpointHandler(onToggleBreakpoint
+      ? (line) => onToggleBreakpoint(line)
+      : undefined);
+  }, [onToggleBreakpoint]);
 
   // nonce 变化让「同一行点两次」也能再次跳转。
   useEffect(() => {
@@ -195,7 +247,8 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
           y={menu.y}
           items={buildEditorMenu(
             runEditorCommand,
-            adapterRef.current?.hasSelection() ?? false
+            adapterRef.current?.hasSelection() ?? false,
+            extensionActions
           )}
           onClose={() => setMenu(undefined)}
         />

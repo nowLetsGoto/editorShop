@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
+import { useT } from '../i18n/I18nProvider';
+import { resolve, type Message } from '../i18n/translate';
 
 export interface ToastMessage {
   id: number;
-  text: string;
+  /** 存描述符而非已翻译字符串：切换语言后已显示的提示条也会重译。 */
+  text: Message;
 }
 
 /**
@@ -16,6 +19,7 @@ export function StatusToast({ toast, onDismiss, timeoutMs = 6000 }: {
   onDismiss: () => void;
   timeoutMs?: number;
 }): JSX.Element | null {
+  const t = useT();
   // 上层每次渲染都会给新的回调，计时只认消息本身，否则会被不断重置。
   const dismissRef = useRef(onDismiss);
   dismissRef.current = onDismiss;
@@ -29,10 +33,10 @@ export function StatusToast({ toast, onDismiss, timeoutMs = 6000 }: {
   if (!toast) return null;
   return (
     <div role="status" aria-live="polite" {...stylex.props(styles.toast)}>
-      <span {...stylex.props(styles.toastText)}>{toast.text}</span>
+      <span {...stylex.props(styles.toastText)}>{resolve(toast.text, t)}</span>
       <button
         type="button"
-        aria-label="关闭提示"
+        aria-label={t('toast.dismiss')}
         {...stylex.props(styles.toastClose)}
         onClick={() => dismissRef.current()}
       >

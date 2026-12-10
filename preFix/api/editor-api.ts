@@ -7,6 +7,15 @@ import type {
   ExtensionInstallRequest,
   ExtensionSearchRequest,
   ExtensionSearchResult,
+  ExtensionHostEvent,
+  ExtensionCodeLens,
+  ActiveEditorState,
+  ExtensionLanguageRequest,
+  ExtensionLanguageResult,
+  ExtensionRuntimeState,
+  ExtensionSettingsSection,
+  ExtensionSettingUpdateRequest,
+  ExtensionTreeNode,
   DeclarativeBundle,
   InstalledExtensionDto,
   ExternalChange,
@@ -41,6 +50,11 @@ import type {
   SearchRequest,
   TerminalCreateRequest,
   TerminalCreateResult,
+  DebugEventDto,
+  DocumentChangeNotice,
+  DocumentSaveNotice,
+  ExtensionTerminalEvent,
+  ExtensionTextEdit,
   TerminalExitEvent,
   TerminalResizeRequest,
   TerminalWriteRequest,
@@ -74,6 +88,30 @@ export interface RendererEditorAPI {
   listExtensionBundles(): Promise<DeclarativeBundle[]>;
   installExtension(payload: ExtensionInstallRequest): Promise<InstalledExtensionDto>;
   uninstallExtension(id: string): Promise<void>;
+  activateExtension(payload: { id: string; workspaceRoot?: string }): Promise<ExtensionRuntimeState>;
+  listExtensionSettings(): Promise<ExtensionSettingsSection[]>;
+  updateExtensionSetting(payload: ExtensionSettingUpdateRequest): Promise<{ values: Record<string, unknown> }>;
+  listExtensionRuntime(): Promise<ExtensionRuntimeState[]>;
+  runExtensionCommand(command: string): Promise<{ messages: string[] }>;
+  readExtensionTree(viewId: string, handle: number[]): Promise<ExtensionTreeNode[]>;
+  requestLanguage(payload: ExtensionLanguageRequest): Promise<ExtensionLanguageResult>;
+  requestCodeLens(payload: { languageId: string; uri: string; text: string }): Promise<ExtensionCodeLens[]>;
+  formatDocument(payload: {
+    languageId: string;
+    uri: string;
+    text: string;
+    tabSize: number;
+    insertSpaces: boolean;
+  }): Promise<ExtensionTextEdit[]>;
+  setActiveEditor(state: ActiveEditorState | null): Promise<void>;
+  postWebviewMessage(panelId: string, message: unknown): Promise<{ ok: boolean }>;
+  disposeWebview(panelId: string): Promise<{ ok: boolean }>;
+  respondExtensionRequest(requestId: string, result: unknown): Promise<{ ok: boolean }>;
+  updateEditorSelection(uri: string, line: number, column: number): Promise<{ ok: boolean }>;
+  notifyDocumentChanged(notice: DocumentChangeNotice): Promise<{ ok: boolean }>;
+  notifyWillSave(notice: DocumentSaveNotice): Promise<{ ok: boolean }>;
+  notifyDocumentSaved(notice: DocumentSaveNotice): Promise<{ ok: boolean }>;
+  onExtensionEvent(listener: (event: ExtensionHostEvent) => void): () => void;
   gitStatus(payload: GitRootRequest): Promise<GitStatus>;
   gitDiff(payload: GitDiffRequest): Promise<GitDiffResult>;
   gitFileDiff(payload: GitFileDiffRequest): Promise<GitFileDiff>;
@@ -94,6 +132,10 @@ export interface RendererEditorAPI {
   resizeTerminal(payload: TerminalResizeRequest): Promise<void>;
   disposeTerminal(id: string): Promise<void>;
   onTerminalData(id: string, listener: (chunk: string) => void): () => void;
+  onDebugEvent(listener: (event: DebugEventDto) => void): () => void;
+  debugRequest(payload: { sessionId: string; command: string; arguments?: Record<string, unknown> }): Promise<unknown>;
+  debugStop(payload: { sessionId: string }): Promise<{ ok: boolean }>;
+  onExtensionTerminal(listener: (event: ExtensionTerminalEvent) => void): () => void;
   onTerminalExit(id: string, listener: (event: TerminalExitEvent) => void): () => void;
   onExternal(documentId: string, listener: (value: ExternalChange) => void): () => void;
 }

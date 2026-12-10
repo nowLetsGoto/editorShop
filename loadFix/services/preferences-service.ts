@@ -1,6 +1,6 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { defaultPreferences, type Preferences } from '../../shared/protocol';
+import { DEFAULT_LOCALE, defaultPreferences, isLocaleId, type Preferences } from '../../shared/protocol';
 
 export class PreferencesService {
   constructor(private readonly file: string) {}
@@ -9,7 +9,12 @@ export class PreferencesService {
     try {
       const value = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Preferences>;
       // 与默认值合并：旧版本配置文件缺字段时也能启动，不会因为少一个键就整份作废。
-      return { ...defaultPreferences, ...value };
+      // locale 单独归一：非法值（例如未来新版写入的 ja）不能污染字典查找，回落默认语言。
+      return {
+        ...defaultPreferences,
+        ...value,
+        locale: isLocaleId(value.locale) ? value.locale : DEFAULT_LOCALE
+      };
     } catch {
       // 配置缺失或损坏时回退安全默认值，避免阻塞启动。
       return defaultPreferences;

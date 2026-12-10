@@ -11,7 +11,8 @@ describe('toMonacoOptions', () => {
       tabSize: 2,
       theme: 'default',
       gitBlameInline: true,
-      autoSave: 'onBlur'
+      autoSave: 'onBlur',
+      locale: 'zh-CN'
     })).toEqual({ fontSize: 18, wordWrap: 'on', lineNumbers: 'off', tabSize: 2 });
   });
 

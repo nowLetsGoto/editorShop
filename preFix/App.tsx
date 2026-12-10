@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   defaultPreferences,
   type BlameSource,
   type DirectoryEntry,
+  type ExtensionTextEdit,
+  type ExtensionStatusItem,
   type GitBlameLine,
   type GitCommitSummary,
   type GitChangeKind,
@@ -13,21 +15,33 @@ import {
 } from '../shared/protocol';
 import type { ExtensionSummary } from './extensions/market-catalog';
 import { useExtensionMarket } from './extensions/use-extension-market';
+import { useExtensionSettings } from './extensions/use-extension-settings';
 import type { OpenResult, SaveOutcome } from '../shared/document';
 import { editorAPI } from './api/editor-api';
 import { DocumentRegistry } from './core/document-registry';
+import { createId } from './core/id';
 import type { DocumentController } from './core/document-controller';
 import { ActivityBar, type ActivityItem } from './workbench/ActivityBar';
 import { ContextMenu, type ContextMenuItem } from './workbench/ContextMenu';
 import { ExplorerPane } from './workbench/ExplorerPane';
 import { ExtensionsPanel } from './workbench/ExtensionsPanel';
 import { ExtensionDetails } from './workbench/ExtensionDetails';
+import { CommandPalette } from './workbench/CommandPalette';
+import { WebviewPanel, type ExtensionWebview } from './workbench/WebviewPanel';
+import { ExtensionRequestDialog, type PendingExtensionRequest } from './workbench/ExtensionRequestDialog';
+import { ExtensionViewsPanel } from './workbench/ExtensionViewsPanel';
+import { commandEntries, commandForCombo, comboOf, extnameOf, menuActions, type CommandEntry } from './extensions/commands';
+import { extensionContainers } from './extensions/extension-policy';
+import { ensureLanguageProviders } from './extensions/language-bridge';
+import { installDiagnosticsBridge } from './extensions/diagnostics-bridge';
+import { applyExtensionEdits } from './extensions/edits-bridge';
+import { installDecorationsBridge } from './extensions/decorations-bridge';
+import { languageFor } from './editor/language';
 import { GitPanel } from './workbench/GitPanel';
 import { DiffPane } from './workbench/DiffPane';
 import { DiffWorkspace, type DiffWorkspaceStatus } from './workbench/DiffWorkspace';
 import {
   buildCommitDiffSession,
-  buildTabs,
   diffTabUri,
   isCurrentDiffRequest,
   isSameDiffTarget,
@@ -40,6 +54,9 @@ import { changeCount, absolutePath, fileName, relativePath } from './workbench/g
 import { SearchPanel } from './workbench/SearchPanel';
 import { SettingsDialog } from './workbench/SettingsDialog';
 import { TerminalPanel, type TerminalRequest } from './workbench/TerminalPanel';
+import { DebugToolbar } from './workbench/DebugToolbar';
+import { pathToUri, uriToPath } from './workbench/debug-model';
+import { useDebugSession } from './workbench/use-debug-session';
 import { SplitPane } from './workbench/SplitPane';
 import { isSameOrInside } from './workbench/entry-paths';
 import { IconExtensions, IconFiles, IconSearch, IconSettings, IconSourceControl } from './workbench/icons';
@@ -47,6 +64,7 @@ import { Tabs, pickNextActiveUri } from './workbench/Tabs';
 import { ConfirmDialog } from './workbench/ConfirmDialog';
 import { EditorPane, type RevealTarget } from './workbench/EditorPane';
 import { mainLayoutMode } from './workbench/main-layout';
+import { extensionTabId, extensionTabUri, mainTabs } from './workbench/main-tabs';
 import { DocumentWatchManager } from './workbench/document-watch-manager';
 import { decideExternalChange, DELETED_NOTICE } from './workbench/external-change';
 import { StatusToast, type ToastMessage } from './workbench/StatusToast';
@@ -57,6 +75,8 @@ import { styles } from './styles/workbench.stylex';
 
 const registry = new DocumentRegistry();
 const documentGrants = new Map<string, string>();
+// 无断点时返回同一个空数组：保证传给编辑器的引用稳定，不会每渲染都触发装饰重算。
+const EMPTY_BREAKPOINTS: number[] = [];
 const documentWatchManager = new DocumentWatchManager({
   onExternal: (documentId, listener) => editorAPI.onExternal(documentId, listener),
   watch: (request) => editorAPI.watch(request),
@@ -69,13 +89,28 @@ interface RootSelection {
   kind: 'file' | 'directory';
 }
 
+// 内置命令：command id 用 VS Code 的约定，扩展与用户都不必再记一套名字。
+const BUILTIN_COMMANDS: CommandEntry[] = [
+  { command: 'editor.action.formatDocument', title: '格式化文档', extensionId: '', keybinding: 'shift+alt+f', active: true }
+];
+
 export function App(): JSX.Element {
   const [documents, setDocuments] = useState<DocumentController[]>([]);
   const [activeUri, setActiveUri] = useState<string>();
   const [root, setRoot] = useState<RootSelection>();
-  type SidebarView = 'files' | 'search' | 'extensions-market' | 'git';
+  type SidebarView = 'files' | 'search' | 'extensions-market' | 'git' | `extension:${string}`;
   const [sidebarView, setSidebarView] = useState<SidebarView>('files');
   const [selectedExtension, setSelectedExtension] = useState<ExtensionSummary>();
+  // 待确认「执行扩展代码」的扩展；确认前不会激活。
+  const [trustingExtension, setTrustingExtension] = useState<ExtensionSummary>();
+  // 扩展通过宿主写进状态栏的项，按扩展 id 分组覆盖。
+  const [extensionItems, setExtensionItems] = useState<ExtensionStatusItem[]>([]);
+  // 命令面板：⌘⇧P / Ctrl+Shift+P 打开。
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  // 扩展 Webview 面板：同一时间只显示一个，和扩展详情页一样占主区。
+  const [webview, setWebview] = useState<ExtensionWebview>();
+  // 扩展发起的交互请求（QuickPick / InputBox / 带按钮的消息框）。
+  const [extensionRequest, setExtensionRequest] = useState<PendingExtensionRequest>();
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [reveal, setReveal] = useState<RevealTarget>();
   const [notice, setNotice] = useState<string>();
@@ -85,6 +120,14 @@ export function App(): JSX.Element {
   const [settingsMenu, setSettingsMenu] = useState<{ x: number; y: number }>();
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalRequest, setTerminalRequest] = useState<TerminalRequest>();
+
+  // 扩展创建的终端：转成面板能消费的 adopt 请求，和用户手动开终端互不干扰。
+  const [extensionTerminal, setExtensionTerminal] = useState<{
+    id: string;
+    name: string;
+    action: 'create' | 'show';
+    nonce: number;
+  }>();
   // 暂存/提交的写授权只申请一次，用户拒绝后本次会话不再重复打开系统确认框。
   // 授权按目录签发，所以切换文件夹时必须一起清空，否则会拿上一个仓库的授权去操作新仓库。
   const [gitWriteGrantId, setGitWriteGrantId] = useState<string>();
@@ -126,6 +169,9 @@ export function App(): JSX.Element {
     [root?.uri, root?.grantId, root?.kind]
   );
   const git = useGit(gitRoot);
+  // 扩展设置的数据与写入都在这里：对话框只收 props，保持「不自己发 IPC」的约定。
+  // 打开设置时才拉取，关掉后不再重试——重开时 hook 会自动 reload。
+  const extensionSettings = useExtensionSettings(settingsOpen);
 
   useEffect(() => {
     setGitWriteGrantId(undefined);
@@ -167,10 +213,17 @@ export function App(): JSX.Element {
     });
   };
 
+  // 扩展设置的写入失败要用同一套提示（对话框里没有位置放错误条）。
+  const updateExtensionSetting = (id: string, key: string, value: unknown): void => {
+    void extensionSettings.update(id, key, value).catch((error: unknown) => {
+      setNotice(errorMessage(error, '扩展设置保存失败'));
+    });
+  };
+
   const openDocument = async (uri: string, grantId: string): Promise<void> => {
     diffSessionNonce.current += 1;
     setDiffWorkspaceStatus('idle');
-    const result = await editorAPI.readDocument({ id: crypto.randomUUID(), uri, grantId });
+    const result = await editorAPI.readDocument({ id: createId(), uri, grantId });
     const controller = registry.open(result);
     documentGrants.set(controller.id, grantId);
     setDocuments(registry.all());
@@ -185,6 +238,54 @@ export function App(): JSX.Element {
     toastNonce.current += 1;
     setToast({ id: toastNonce.current, text });
   };
+
+  /**
+   * 跳到调试位置：适配器给的可能是文件系统路径，也可能是 file:// 标识，先统一成路径。
+   * 已打开的文件直接跳；在当前工作区内就先打开再跳；都不满足就明确告知，不静默失败。
+   */
+  const revealDebugLocation = (path: string, line: number, column: number): void => {
+    const uri = uriToPath(path);
+    const jump = (): void => {
+      revealNonce.current += 1;
+      setReveal({ uri, line, column: Math.max(0, column - 1), nonce: revealNonce.current });
+    };
+    if (registry.get(uri)) {
+      // 差异视图占着主区时先退出来（与点标签栏同一条路径），否则跳转发生在看不见的地方。
+      setDiffTarget(undefined);
+      setDiffWorkspaceStatus('idle');
+      setActiveUri(uri);
+      jump();
+      return;
+    }
+    if (root?.kind === 'directory' && isSameOrInside(root.uri, uri)) {
+      void openDocument(uri, root.grantId)
+        .then(jump)
+        .catch((error: unknown) => setNotice(errorMessage(error, '无法打开调试位置')));
+      return;
+    }
+    showToast(`调试位置不在当前工作区：${uri}`);
+  };
+
+  const debug = useDebugSession({ onReveal: revealDebugLocation });
+
+  // 断点按文件归集：编辑器只拿到当前文件的那些行。
+  const activeBreakpoints = useMemo(
+    () => (active ? debug.breakpoints[pathToUri(active.uri)] ?? EMPTY_BREAKPOINTS : EMPTY_BREAKPOINTS),
+    [active?.uri, debug.breakpoints]
+  );
+
+  // 执行行只在「选中的栈帧正是当前文件」时标出，别的文件不该出现高亮。
+  const executionLine = useMemo(() => {
+    if (!active || debug.state.status !== 'stopped') return undefined;
+    const frame = debug.state.frames.find((item) => item.id === debug.state.selectedFrameId);
+    return frame && uriToPath(frame.sourcePath) === active.uri ? frame.line : undefined;
+  }, [active?.uri, debug.state.status, debug.state.frames, debug.state.selectedFrameId]);
+
+  const toggleBreakpoint = useCallback((line: number): void => {
+    if (active) debug.toggleBreakpoint(active.uri, line);
+    // active 的内容不影响回调语义，只有 uri 决定断点归属。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.uri, debug.toggleBreakpoint]);
 
   const watchDocument = async (controller: DocumentController, grantId: string): Promise<void> => {
     const request = { documentId: controller.id, uri: controller.uri, grantId };
@@ -256,12 +357,18 @@ export function App(): JSX.Element {
     }
   };
 
-  const persist = async (document: DocumentController, target: SaveSelection): Promise<void> => {
+  // reason: 1=手动 2=延迟自动 3=失焦自动（与 TextDocumentSaveReason 一致）。
+  const persist = async (document: DocumentController, target: SaveSelection, reason: 1 | 2 | 3 = 1): Promise<void> => {
     const collision = registry.get(target.uri);
     if (collision && collision !== document) {
       setNotice('目标文件已在另一个标签中打开。请先切换到该标签或选择其他目标。');
       return;
     }
+
+    // 保存前给扩展一次改正文的机会（格式化 / ESLint fix），等它改完再取快照。
+    await editorAPI
+      .notifyWillSave({ uri: document.uri, text: document.value, reason })
+      .catch(() => undefined);
 
     const snapshot = {
       text: document.value,
@@ -272,7 +379,7 @@ export function App(): JSX.Element {
 
     try {
       const outcome: SaveOutcome = await editorAPI.save({
-        operationId: crypto.randomUUID(),
+        operationId: createId(),
         documentId: document.id,
         text: snapshot.text,
         revision: snapshot.revision,
@@ -291,6 +398,10 @@ export function App(): JSX.Element {
         if (identityChanged) await watchDocument(document, target.grantId);
         setActiveUri(target.uri);
         if (outcome.durability === 'limited') setNotice('文件已写入，但目录耐久性未能确认。');
+        // 保存后通知扩展：lint / 上传 / 生成产物这类工作都挂在这里。
+        void editorAPI
+          .notifyDocumentSaved({ uri: target.uri, text: snapshot.text, reason })
+          .catch(() => undefined);
         // 保存会改变工作区状态，顺手刷新一次，面板与状态栏不必等用户手动点刷新。
         git.refresh();
       } else if (outcome.state === 'commit-unknown') {
@@ -338,7 +449,8 @@ export function App(): JSX.Element {
     if (!document.dirty || document.saving) return;
     const grantId = documentGrants.get(document.id) ?? root?.grantId;
     if (!grantId) return;
-    await persist(document, { uri: document.uri, grantId, expectedDisk: document.diskStamp });
+    // 失焦保存用 FocusOut，扩展可据此区分「用户按了保存」和「切走自动存」。
+    await persist(document, { uri: document.uri, grantId, expectedDisk: document.diskStamp }, 3);
   };
 
   const handleOpenFile = async (entry: DirectoryEntry): Promise<void> => {
@@ -412,7 +524,36 @@ export function App(): JSX.Element {
     return inSession ? registry.get(diffSession.modifiedUri) : undefined;
   };
 
+  // 切换活动页签时必须同步双栏工作区的可见性：落在会话页签上才展示双栏，否则收起。
+  // 点页签和关页签都走这一条路径，避免两处各写一份判断而漏掉其中一条。
+  const activateUri = (uri: string | undefined): void => {
+    setActiveUri(uri);
+    setDiffWorkspaceStatus(
+      diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri) ? 'ready' : 'idle'
+    );
+  };
+
+  // 关掉详情页签：它不对应任何文档，所以只收起详情，不走未保存检查。
+  // 活动页签按「原位置的下一个」回退，与关文件页签同一套规则（复用 pickNextActiveUri）。
+  // 这里现算页签而不用渲染段里的 tabItems：那个 useMemo 在文件末尾，提前引用会撞上 TDZ；
+  // 组合规则只有 mainTabs 一份，现算不会把逻辑抄第二遍。
+  const closeExtensionTab = (): void => {
+    const uri = selectedExtension ? extensionTabUri(selectedExtension.id) : undefined;
+    if (uri && uri === activeUri) {
+      const items = mainTabs(documents, diffSession, selectedExtension);
+      const index = items.findIndex((item) => item.uri === uri);
+      const remaining = items.filter((item) => item.uri !== uri).map((item) => item.uri);
+      activateUri(pickNextActiveUri(index, remaining));
+    }
+    setSelectedExtension(undefined);
+  };
+
   const requestCloseTab = (uri: string): void => {
+    // 详情页签是虚拟 uri，先分流掉，否则会落进下面的文档查找里被当成「关不掉」。
+    if (extensionTabId(uri)) {
+      closeExtensionTab();
+      return;
+    }
     const guarded = sessionTabTarget(uri);
     // 有未保存修改时不能静默丢弃，先让用户确认。
     if (guarded?.dirty) {
@@ -585,7 +726,7 @@ export function App(): JSX.Element {
           if (document) {
             documentOwnership = 'reused';
           } else {
-            const result = await editorAPI.readDocument({ id: crypto.randomUUID(), uri: fileUri, grantId: root.grantId });
+            const result = await editorAPI.readDocument({ id: createId(), uri: fileUri, grantId: root.grantId });
             if (diffSessionNonce.current !== requestId) return;
             const concurrentlyOpened = registry.get(fileUri);
             if (concurrentlyOpened) {
@@ -810,10 +951,76 @@ export function App(): JSX.Element {
   }, [gitRoot?.uri, gitRoot?.grantId, preferences.gitBlameInline, active?.uri, snapshotBlameUri]);
 
   // 市场状态（查询、防抖、安装）由 hook 负责，这里只把「选中详情」接上。
-  const market = useExtensionMarket(sidebarView === 'extensions-market');
+  // 工作区根路径要传给扩展宿主：扩展的 workspaceFolders 就来自它。
+  const market = useExtensionMarket(
+    sidebarView === 'extensions-market',
+    root?.kind === 'directory' ? root.uri : undefined
+  );
+
+  // 诊断事件全局只有一条通道：装一次，卸载时退订。
+  useEffect(() => installDiagnosticsBridge(), []);
+  // 扩展画的装饰（行内 blame、错误高亮）走同一条事件通道。
+  useEffect(() => installDecorationsBridge(), []);
+
+  // 打开某语言的文件时：注册 Monaco provider，并激活声明了 onLanguage:<id> 的扩展。
+  useEffect(() => {
+    if (!active) {
+      void editorAPI.setActiveEditor(null).catch(() => undefined);
+      return;
+    }
+    const languageId = languageFor(active.uri);
+    ensureLanguageProviders(languageId);
+    // 先同步当前编辑器，扩展激活时读 window.activeTextEditor 才有内容。
+    void editorAPI
+      .setActiveEditor({ uri: active.uri, languageId, text: active.value, selection: { line: 1, column: 1 } })
+      .catch(() => undefined);
+    void market.activateForLanguage(languageId).catch(() => undefined);
+    // 只在切换文档时触发；market 的引用每次渲染都会变，不能进依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active?.uri]);
+
+  // 宿主事件：状态栏项与消息提示。和请求-应答分开，避免把异步事件混进调用栈。
+  useEffect(() => editorAPI.onExtensionEvent((event) => {
+    if (event.type === 'statusBar') {
+      setExtensionItems((current) => [
+        ...current.filter((item) => item.extensionId !== event.extensionId),
+        ...event.items
+      ]);
+      return;
+    }
+    if (event.type === 'request') {
+      // 编辑请求不需要界面：直接落到模型，把新全文回传给宿主。
+      if (event.payload.kind === 'applyEdit') {
+        const text = applyExtensionEdits(event.payload.uri, event.payload.edits);
+        void editorAPI.respondExtensionRequest(event.requestId, text ?? 0).catch(() => undefined);
+        return;
+      }
+      setExtensionRequest({ requestId: event.requestId, payload: event.payload });
+      return;
+    }
+    if (event.type === 'webview') {
+      if (event.action === 'create') setWebview({ panelId: event.panelId, title: event.title, html: '' });
+      else if (event.action === 'html') {
+        setWebview((current) => (current && current.panelId === event.panelId ? { ...current, html: event.html } : current));
+      } else if (event.action === 'dispose') {
+        setWebview((current) => (current?.panelId === event.panelId ? undefined : current));
+      }
+      return;
+    }
+    // 树刷新由对应视图自己订阅处理，诊断/装饰由各自的桥处理；这里只关心需要全局呈现的消息。
+    if (event.type === 'treeChanged' || event.type === 'diagnostics' || event.type === 'decorations') return;
+    showToast(event.text);
+  }), []);
+  // 详情是一个页签：打开即切过去；单文件 diff 浮层与页签抢同一块渲染区，顺手收起。
+  const openExtension = (extension: ExtensionSummary): void => {
+    setSelectedExtension(extension);
+    setActiveUri(extensionTabUri(extension.id));
+    setDiffTarget(undefined);
+  };
+
   // 安装/取消安装都落到主进程的扩展仓库；失败要如实提示，不静默。
   const installExtension = (extension: ExtensionSummary): void => {
-    setSelectedExtension(extension);
+    openExtension(extension);
     void market
       .install(extension)
       .then(() => explainExtension(extension))
@@ -822,16 +1029,163 @@ export function App(): JSX.Element {
       });
   };
 
-  // 只有真正生效时才提示；需要宿主的情况在详情页以状态说明呈现，
-  // 不再用弹窗制造「安装报错」的错觉。
+  // 安装后按扩展的实际类型分流：纯声明式直接生效；带 main 的要先经用户确认再执行代码。
   const explainExtension = async (extension: ExtensionSummary): Promise<void> => {
     const bundle = (await editorAPI.listExtensionBundles()).find((item) => item.id === extension.id);
     if (!bundle) return;
+    if (bundle.mainEntry) {
+      setTrustingExtension(extension);
+      return;
+    }
     const declarative = bundle.themes.length + bundle.snippets.length + bundle.languages.length;
     if (declarative > 0) {
       setNotice(`「${extension.displayName}」已安装并生效，重启后依然可用。`);
     }
   };
+
+  // 执行扩展代码是不可逆的信任决定：先说明它会以当前用户权限运行，再由用户确认。
+  const confirmActivate = (extension: ExtensionSummary): void => {
+    setTrustingExtension(undefined);
+    void market
+      .activate(extension.id)
+      .then((state) => {
+        if (state.status === 'active') {
+          setNotice(`「${extension.displayName}」已激活${state.commands.length > 0 ? `，注册了 ${state.commands.length} 个命令` : ''}。`);
+        } else {
+          setNotice(`「${extension.displayName}」激活失败：${state.error ?? '未知错误'}`);
+        }
+      })
+      .catch((error: unknown) => setNotice(errorMessage(error, '扩展激活失败')));
+  };
+
+  const isMac = useMemo(() => navigator.userAgent.includes('Mac'), []);
+  // 面板里的条目由「已装清单 + 运行态」推导：扩展激活后同一条命令会自动变成可执行。
+  // 内置命令和扩展命令共用同一个面板：多一条就多一个发现入口，不另造命令列表。
+  const commands = useMemo(
+    () => [
+      ...BUILTIN_COMMANDS,
+      ...commandEntries(market.bundles, market.runtime, isMac ? 'mac' : 'other', {
+        // 命令面板的 when 常见写法是 editorLangId == xxx。
+        editorLangId: active ? languageFor(active.uri) : ''
+      })
+    ],
+    [market.bundles, market.runtime, isMac, active?.uri]
+  );
+
+  const runContributedCommand = (command: string): void => {
+    setPaletteOpen(false);
+    // 内置命令没有归属扩展，直接在渲染层派发。
+    if (BUILTIN_COMMANDS.some((item) => item.command === command)) {
+      window.dispatchEvent(new Event('editor.format'));
+      return;
+    }
+    const entry = commands.find((item) => item.command === command);
+    void (async () => {
+      // 命令可能属于还没激活的扩展：先按 onCommand 语义激活，再执行。
+      if (entry && !entry.active) {
+        const state = await market.activate(entry.extensionId);
+        if (state.status !== 'active') throw new Error(state.error ?? '扩展未激活');
+      }
+      await market.runCommand(command);
+    })().catch((error: unknown) => setNotice(errorMessage(error, '命令执行失败')));
+  };
+
+  // 编辑器右键菜单里的扩展动作：按当前文件语言过滤 when。
+  const editorContextActions = useMemo<ContextMenuItem[]>(() => {
+    if (!active) return [];
+    const languageId = languageFor(active.uri);
+    return menuActions(market.bundles, 'editor/context', {
+      editorLangId: languageId,
+      resourceLangId: languageId,
+      resourceExtname: extnameOf(active.uri)
+    }).map((action) => ({
+      id: `extension:${action.command}`,
+      label: action.title,
+      onSelect: () => runContributedCommand(action.command)
+    }));
+    // runContributedCommand 每次渲染都是新函数，依赖用 commands 等价替代。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [market.bundles, active?.uri, commands]);
+
+  // 扩展建终端 / 切终端：面板自己按 id 登记，这里只负责把事件转成一次性的 adopt。
+  useEffect(() => editorAPI.onExtensionTerminal((event) => {
+    terminalNonce.current += 1;
+    setExtensionTerminal({ ...event, nonce: terminalNonce.current });
+  }), []);
+
+  // 用户输入：累积增量后去抖上报，宿主据此触发 onDidChangeTextDocument。
+  // 每个文档一个控制器实例，闭包里抓住它就能保证「切换文档后不会串正文」。
+  const contentTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const pendingChanges = useRef<ExtensionTextEdit[]>([]);
+  const handleContentChange = (changes: ExtensionTextEdit[]): void => {
+    const document = active;
+    if (!document) return;
+    // 连续输入只保留最近一批，避免长时间打字把数组撑大。
+    pendingChanges.current = [...pendingChanges.current, ...changes].slice(-200);
+    if (contentTimer.current) clearTimeout(contentTimer.current);
+    contentTimer.current = setTimeout(() => {
+      const batch = pendingChanges.current;
+      pendingChanges.current = [];
+      if (batch.length === 0) return;
+      void editorAPI
+        .notifyDocumentChanged({ uri: document.uri, text: document.value, changes: batch })
+        .catch(() => undefined);
+    }, 250);
+  };
+
+  // 光标移动：去抖后只把位置发给宿主，避免每次移动都传整篇文本。
+  const selectionTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const handleSelectionChange = (line: number, column: number): void => {
+    if (!active) return;
+    const uri = active.uri;
+    if (selectionTimer.current) clearTimeout(selectionTimer.current);
+    selectionTimer.current = setTimeout(() => {
+      void editorAPI.updateEditorSelection(uri, line, column).catch(() => undefined);
+    }, 120);
+  };
+
+  // 资源管理器右键里的扩展动作：when 可用 explorerResourceIsFolder / resourceExtname。
+  const explorerExtensionActions = (entry: DirectoryEntry): ContextMenuItem[] => {
+    return menuActions(market.bundles, 'explorer/context', {
+      explorerResourceIsFolder: entry.type === 'directory',
+      resourceExtname: entry.type === 'file' ? extnameOf(entry.uri) : '',
+      resourceLangId: entry.type === 'file' ? languageFor(entry.uri) : ''
+    }).map((action) => ({
+      id: `extension:${action.command}`,
+      label: action.title,
+      onSelect: () => runContributedCommand(action.command)
+    }));
+  };
+
+  // 快捷键订阅只建一次，处理函数通过 ref 拿最新闭包，避免每次渲染重挂监听。
+  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
+  keyHandlerRef.current = (event: KeyboardEvent): void => {
+    const combo = comboOf(event);
+    if (combo === 'meta+shift+p' || combo === 'ctrl+shift+p') {
+      event.preventDefault();
+      setPaletteOpen((open) => !open);
+      return;
+    }
+    if (combo === 'shift+alt+f') {
+      event.preventDefault();
+      window.dispatchEvent(new Event('editor.format'));
+      return;
+    }
+    // 正在输入时只响应带修饰键的组合，避免打断正常打字。
+    const target = event.target as HTMLElement | null;
+    const typing = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA' || target?.isContentEditable === true;
+    if (typing && !event.metaKey && !event.ctrlKey && !event.altKey) return;
+    const command = commandForCombo(market.bundles, combo, isMac ? 'mac' : 'other');
+    if (!command) return;
+    event.preventDefault();
+    runContributedCommand(command);
+  };
+
+  useEffect(() => {
+    const listener = (event: KeyboardEvent): void => keyHandlerRef.current(event);
+    window.addEventListener('keydown', listener);
+    return () => window.removeEventListener('keydown', listener);
+  }, []);
   const uninstallExtension = (id: string): void => {
     setSidebarView('extensions-market');
     void market.uninstall(id).catch((error: unknown) => {
@@ -849,8 +1203,7 @@ export function App(): JSX.Element {
 
   const activityItems: ActivityItem[] = [
     {
-      id: 'search',
-      label: '搜索',
+      id: 'search',      label: '搜索',
       icon: <IconSearch />,
       active: sidebarView === 'search' && !sidebarCollapsed,
       onSelect: () => showSidebarView('search')
@@ -870,7 +1223,15 @@ export function App(): JSX.Element {
       icon: <IconFiles />,
       active: sidebarView === 'files' && !sidebarCollapsed,
       onSelect: () => showSidebarView('files')
-    }
+    },
+    // 扩展声明的活动栏容器：图标沿用插件图标，避免为每个容器造一套图标资源。
+    ...extensionContainers(market.bundles).map(({ container }) => ({
+      id: `extension:${container.id}`,
+      label: container.title,
+      icon: <IconExtensions />,
+      active: sidebarView === `extension:${container.id}` && !sidebarCollapsed,
+      onSelect: () => showSidebarView(`extension:${container.id}`)
+    }))
   ];
 
   // 设置入口固定在活动栏左下角；菜单锚在这个按钮的位置上。
@@ -912,12 +1273,24 @@ export function App(): JSX.Element {
     }
   ];
 
-  const tabItems = useMemo(() => buildTabs(documents, diffSession), [documents, diffSession]);
-  const showDiffWorkspace = diffWorkspaceStatus !== 'idle';
-  const mainMode = mainLayoutMode(Boolean(selectedExtension), showDiffWorkspace && !diffTarget);
-  const mainLayoutStyle = mainMode === 'details'
-    ? styles.mainDetails
-    : mainMode === 'diff-workspace' ? styles.mainDiffWorkspace : undefined;
+  const tabItems = useMemo(
+    () => mainTabs(documents, diffSession, selectedExtension),
+    [documents, diffSession, selectedExtension]
+  );
+  const extensionTab = selectedExtension ? extensionTabUri(selectedExtension.id) : undefined;
+  // 活动页签是扩展详情时才算「详情打开」：点回文件页签，详情就只是留在标签栏里。
+  const activeExtension = extensionTab && activeUri === extensionTab ? selectedExtension : undefined;
+  // 双栏工作区只在没有单文件浮层、也没在看详情时占据主区，三者共用一块渲染区。
+  const diffWorkspaceVisible = diffWorkspaceStatus !== 'idle' && !diffTarget && !activeExtension;
+  const mainMode = mainLayoutMode(diffWorkspaceVisible);
+  // 调试工具栏只在编辑器页签区出现：它多占一条轨道，其它模式（详情/双栏）不加这一轨。
+  const showDebugToolbar = Boolean(debug.state.session) && !webview;
+  // Webview 独占主区（没有 Tabs 行），优先级高于 diff-workspace 与调试工具栏分支。
+  const mainLayoutStyle = webview
+    ? styles.mainWebview
+    : mainMode === 'diff-workspace'
+      ? styles.mainDiffWorkspace
+      : showDebugToolbar ? styles.mainDebug : undefined;
   const closesReusedDiffDocument = Boolean(
     closingDirty && diffSession?.modifiedUri === closingDirty && diffSession.documentOwnership !== 'session'
   );
@@ -950,7 +1323,7 @@ export function App(): JSX.Element {
                   selectedId={selectedExtension?.id}
                   onQueryChange={market.setQuery}
                   onInstall={installExtension}
-                  onSelect={setSelectedExtension}
+                  onSelect={openExtension}
                 />
               ) : sidebarView === 'search' ? (
                 root?.kind === 'directory' ? (
@@ -995,6 +1368,12 @@ export function App(): JSX.Element {
                       .catch((error: unknown) => setNotice(errorMessage(error, '无法在 Finder 中显示')));
                   }}
                 />
+              ) : sidebarView.startsWith('extension:') ? (
+                <ExtensionViewsPanel
+                  containerId={sidebarView.slice('extension:'.length)}
+                  bundles={market.bundles}
+                  onRunCommand={runContributedCommand}
+                />
               ) : (
                 <ExplorerPane
                   root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
@@ -1004,91 +1383,162 @@ export function App(): JSX.Element {
                   onEntryRemoved={handleEntryRemoved}
                   canRemoveEntry={canRemoveEntry}
                   onNotice={setNotice}
+                  extensionActions={explorerExtensionActions}
                 />
               )}
             </aside>
           )}
           right={(
             <main {...stylex.props(styles.main, mainLayoutStyle)}>
-              {selectedExtension ? (
-                <ExtensionDetails
-                  extension={selectedExtension}
-                  installed={market.installed.some((item) => item.id === selectedExtension.id)}
-                  pending={market.pendingId === selectedExtension.id}
-                  status={market.statusById[selectedExtension.id]}
-                  onInstall={() => installExtension(selectedExtension)}
-                  onUninstall={() => uninstallExtension(selectedExtension.id)}
-                  onClose={() => setSelectedExtension(undefined)}
+              {webview ? (
+                <WebviewPanel
+                  panel={webview}
+                  onClose={() => {
+                    const panelId = webview.panelId;
+                    setWebview(undefined);
+                    void editorAPI.disposeWebview(panelId).catch(() => undefined);
+                  }}
+                />
+              ) : diffWorkspaceVisible ? (
+                <DiffWorkspace
+                  session={diffSession}
+                  status={diffWorkspaceStatus}
+                  path={diffWorkspacePath}
+                  title={fileName(diffWorkspacePath)}
+                  error={diffWorkspaceError}
+                  document={diffSession?.editable ? registry.get(diffSession.modifiedUri) : undefined}
+                  preferences={preferences}
+                  blame={blameProvider}
+                  onEditorBlur={(document) => void autoSaveOnBlur(document)}
+                  onClose={() => {
+                    if (diffSession) requestCloseTab(diffSession.originalUri);
+                    else closeDiffSession();
+                  }}
                 />
               ) : (
                 <>
-                  {showDiffWorkspace && !diffTarget ? (
-                    <DiffWorkspace
-                      session={diffSession}
-                      status={diffWorkspaceStatus}
-                      path={diffWorkspacePath}
-                      title={fileName(diffWorkspacePath)}
-                      error={diffWorkspaceError}
-                      document={diffSession?.editable ? registry.get(diffSession.modifiedUri) : undefined}
-                      preferences={preferences}
-                      blame={blameProvider}
-                      onEditorBlur={(document) => void autoSaveOnBlur(document)}
-                      onClose={() => {
-                        if (diffSession) requestCloseTab(diffSession.originalUri);
-                        else closeDiffSession();
+                  <Tabs
+                    items={tabItems}
+                    activeUri={activeUri}
+                    onSelect={(uri) => {
+                      setDiffTarget(undefined);
+                      activateUri(uri);
+                    }}
+                    onClose={requestCloseTab}
+                  />
+                  <DebugToolbar
+                    state={debug.state}
+                    onResume={debug.resume}
+                    onStepOver={debug.stepOver}
+                    onStepIn={debug.stepIn}
+                    onStepOut={debug.stepOut}
+                    onPause={debug.pause}
+                    onStop={debug.stop}
+                  />
+                  {/* 详情是页签内容，和文件、单文件 diff 争同一行：谁被选中谁占用这一行。 */}
+                  {activeExtension ? (
+                    <ExtensionDetails
+                      extension={activeExtension}
+                      installed={market.installed.some((item) => item.id === activeExtension.id)}
+                      pending={market.pendingId === activeExtension.id}
+                      status={market.statusById[activeExtension.id]}
+                      bundle={market.bundles[activeExtension.id]}
+                      runtime={market.runtime[activeExtension.id]}
+                      onInstall={() => installExtension(activeExtension)}
+                      onUninstall={() => uninstallExtension(activeExtension.id)}
+                      onRunCommand={(command) => {
+                        void market.runCommand(command).catch((error: unknown) => {
+                          setNotice(errorMessage(error, '扩展命令执行失败'));
+                        });
                       }}
                     />
+                  ) : diffTarget ? (
+                    <DiffPane
+                      title={diffTarget.title}
+                      subtitle={diffTarget.subtitle}
+                      text={diffError ? `读取失败：${diffError}` : diffText}
+                      fontSize={preferences.fontSize}
+                      revealFirstHunk={diffTarget.reveal}
+                      onClose={() => { setDiffTarget(undefined); setDiffError(undefined); }}
+                    />
                   ) : (
-                    <>
-                      <Tabs
-                        items={tabItems}
-                        activeUri={activeUri}
-                        onSelect={(uri) => {
-                          setDiffTarget(undefined);
-                          setActiveUri(uri);
-                          setDiffWorkspaceStatus(
-                            diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri)
-                              ? 'ready'
-                              : 'idle'
-                          );
-                        }}
-                        onClose={requestCloseTab}
-                      />
-                      {diffTarget ? (
-                        <DiffPane
-                          title={diffTarget.title}
-                          subtitle={diffTarget.subtitle}
-                          text={diffError ? `读取失败：${diffError}` : diffText}
-                          fontSize={preferences.fontSize}
-                          revealFirstHunk={diffTarget.reveal}
-                          onClose={() => { setDiffTarget(undefined); setDiffError(undefined); }}
-                        />
-                      ) : (
-                        <EditorPane
-                          document={active}
-                          reveal={reveal}
-                          preferences={preferences}
-                          blame={blameProvider}
-                          onBlur={(document) => void autoSaveOnBlur(document)}
-                        />
-                      )}
-                    </>
+                    <EditorPane
+                      document={active}
+                      reveal={reveal}
+                      preferences={preferences}
+                      blame={blameProvider}
+                      breakpoints={activeBreakpoints}
+                      executionLine={executionLine}
+                      onToggleBreakpoint={toggleBreakpoint}
+                      onBlur={(document) => void autoSaveOnBlur(document)}
+                      onSelectionChange={handleSelectionChange}
+                      onContentChange={handleContentChange}
+                      extensionActions={editorContextActions}
+                    />
                   )}
-                  <TerminalPanel
-                    root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
-                    request={terminalRequest}
-                    fontSize={preferences.fontSize}
-                    onClose={() => setTerminalRequest(undefined)}
-                    onNotice={setNotice}
-                  />
                 </>
               )}
+              {/* 底部面板在每一块渲染区之外：看详情页签时终端照旧可用，与文件页签一致。 */}
+              <TerminalPanel
+                root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
+                request={terminalRequest}
+                adopt={extensionTerminal}
+                debugLines={debug.lines}
+                debug={debug.state}
+                fontSize={preferences.fontSize}
+                onDebugFrame={debug.selectFrame}
+                onClose={() => {
+                  setTerminalRequest(undefined);
+                  // 调试输出没有独立的「已读」状态：关面板即视为清空，否则面板关不掉。
+                  debug.clearLines();
+                }}
+                onNotice={setNotice}
+              />
             </main>
           )}
         />
       </div>
-      <StatusBar document={active} git={git.status} onOpenGit={() => showSidebarView('git')} />
+      <StatusBar
+        document={active}
+        git={git.status}
+        onOpenGit={() => showSidebarView('git')}
+        extensionItems={extensionItems}
+        onRunExtensionCommand={(command) => {
+          void market.runCommand(command).catch((error: unknown) => {
+            setNotice(errorMessage(error, '扩展命令执行失败'));
+          });
+        }}
+        onOpenCommands={() => setPaletteOpen(true)}
+      />
+      <CommandPalette
+        open={paletteOpen}
+        commands={commands}
+        onRun={runContributedCommand}
+        onClose={() => setPaletteOpen(false)}
+      />
+      {extensionRequest && (
+        <ExtensionRequestDialog
+          request={extensionRequest}
+          onRespond={(result) => {
+            const requestId = extensionRequest.requestId;
+            setExtensionRequest(undefined);
+            void editorAPI.respondExtensionRequest(requestId, result).catch(() => undefined);
+          }}
+        />
+      )}
       <StatusToast toast={toast} onDismiss={() => setToast(undefined)} />
+      <ConfirmDialog
+        open={trustingExtension !== undefined}
+        title="运行扩展代码"
+        message={`「${trustingExtension?.displayName ?? ''}」包含可执行代码，激活后会以你的用户权限读写文件、运行命令并访问网络，编辑器不会对它做权限隔离。只在你信任发布者时继续。`}
+        confirmLabel="信任并激活"
+        onConfirm={() => {
+          const extension = trustingExtension;
+          setTrustingExtension(undefined);
+          if (extension) confirmActivate(extension);
+        }}
+        onCancel={() => setTrustingExtension(undefined)}
+      />
       <ConfirmDialog
         open={discardingPaths !== undefined}
         title="撤回改动"
@@ -1148,6 +1598,10 @@ export function App(): JSX.Element {
         open={settingsOpen}
         preferences={preferences}
         onChange={updatePreferences}
+        extensionSections={extensionSettings.sections}
+        extensionSettingsLoading={extensionSettings.loading}
+        extensionSettingsError={extensionSettings.error}
+        onUpdateExtensionSetting={updateExtensionSetting}
         onClose={() => setSettingsOpen(false)}
       />
     </div>

@@ -26,7 +26,16 @@ const bundle: DeclarativeBundle = {
   themes: [],
   snippets: [],
   languages: [],
-  executable: true
+  executable: true,
+  activationEvents: [],
+  commands: [],
+  keybindings: [],
+  menus: [],
+  viewContainers: [],
+  views: [],
+  configuration: [],
+  dependencies: [],
+  extensionPack: []
 };
 
 beforeEach(async () => {

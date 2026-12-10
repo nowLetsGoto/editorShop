@@ -1,19 +1,23 @@
 import * as stylex from '@stylexjs/stylex';
+import type { DeclarativeBundle, ExtensionRuntimeState } from '../../shared/protocol';
 import type { ExtensionSummary } from '../extensions/market-catalog';
 import { styles } from '../styles/workbench.stylex';
-import { IconClose } from './icons';
 import { ExtensionIcon } from './ExtensionIcon';
 
-// 右侧主区的扩展详情页。与左侧列表共用同一份 ExtensionSummary，
-// 不重复维护状态；关闭后主区回到编辑器。
-export function ExtensionDetails({ extension, installed, pending, status, onInstall, onUninstall, onClose }: {
+// 标签栏里「扩展详情」这个页签的内容。与左侧列表共用同一份 ExtensionSummary，不重复维护状态；
+// 生命周期由页签控制：页签的 × 就是唯一的关闭入口，所以这里不再放第二个关闭按钮。
+export function ExtensionDetails({ extension, installed, pending, status, bundle, runtime, onInstall, onUninstall, onRunCommand }: {
   extension: ExtensionSummary;
   installed: boolean;
   pending: boolean;
-  status?: 'active' | 'host-required' | 'installed';
+  status?: 'active' | 'failed' | 'host-required' | 'installed';
+  /** 已安装扩展的清单摘要：命令列表来自这里。 */
+  bundle?: DeclarativeBundle;
+  /** 宿主运行态：active 才允许执行命令。 */
+  runtime?: ExtensionRuntimeState;
   onInstall: () => void;
   onUninstall: () => void;
-  onClose: () => void;
+  onRunCommand: (command: string) => void;
 }): JSX.Element {
   return (
     <section {...stylex.props(styles.extensionDetailsPane)} aria-label={`${extension.displayName} 详情`}>
@@ -38,9 +42,6 @@ export function ExtensionDetails({ extension, installed, pending, status, onInst
           >
             {pending ? '处理中…' : installed ? '取消安装' : '安装'}
           </button>
-          <button type="button" aria-label="收起详情" title="收起详情" {...stylex.props(styles.extensionDetailsClose)} onClick={onClose}>
-            <IconClose />
-          </button>
         </div>
       </header>
 
@@ -59,7 +60,30 @@ export function ExtensionDetails({ extension, installed, pending, status, onInst
         ) : (
           <p {...stylex.props(styles.extensionDetailsText)}>该扩展来自市场，尚未声明可在此编辑器中运行的本地能力。</p>
         )}
-        <p {...stylex.props(styles.extensionPlaceholder)}>{statusText(status)}</p>
+        <p {...stylex.props(styles.extensionPlaceholder)}>{statusText(status, runtime)}</p>
+
+        {bundle && bundle.commands.length > 0 && (
+          <>
+            <h3 {...stylex.props(styles.extensionDetailsSectionTitle)}>命令</h3>
+            {bundle.commands.map((command) => (
+              <div key={command.command} {...stylex.props(styles.extensionCapability)}>
+                <strong>{command.title}</strong>
+                <span>{command.command}</span>
+                <button
+                  type="button"
+                  disabled={runtime?.status !== 'active' || pending}
+                  {...stylex.props(styles.extensionPrimaryAction)}
+                  onClick={() => onRunCommand(command.command)}
+                >
+                  运行
+                </button>
+              </div>
+            ))}
+            {runtime?.status !== 'active' && (
+              <p {...stylex.props(styles.extensionDetailsText)}>命令要等扩展激活后才能运行。</p>
+            )}
+          </>
+        )}
 
         {extension.downloadUrl && (
           <p {...stylex.props(styles.extensionDetailsText)}>
@@ -71,9 +95,17 @@ export function ExtensionDetails({ extension, installed, pending, status, onInst
   );
 }
 
-function statusText(status?: 'active' | 'host-required' | 'installed'): string {
+function statusText(status?: 'active' | 'failed' | 'host-required' | 'installed', runtime?: ExtensionRuntimeState): string {
+  if (runtime?.status === 'activating') return '正在激活扩展…';
+  if (runtime?.status === 'active') {
+    return runtime.commands.length > 0
+      ? `已激活：注册了 ${runtime.commands.length} 个命令，命令与状态栏已生效。`
+      : '已激活：扩展已运行，当前没有注册命令。';
+  }
+  if (runtime?.status === 'failed') return `激活失败：${runtime.error ?? '未知错误'}`;
   if (status === 'active') return '已安装并生效：主题 / 代码片段 / 语言配置已加载，重启后依然可用。';
-  if (status === 'host-required') return '已下载并登记。该插件依赖 VS Code 扩展宿主执行代码，当前版本没有执行环境，重启也不会生效。';
+  if (status === 'failed') return '激活失败，可在卸载后重新安装。';
+  if (status === 'host-required') return '已安装，但扩展的可执行代码还没有激活。';
   if (status === 'installed') return '已安装，但该插件没有可声明的主题 / 片段 / 语言。';
   return '安装后会把 VSIX 下载到本机扩展目录并应用其中的声明式资源。';
 }

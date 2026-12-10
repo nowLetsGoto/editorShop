@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import type { SearchMatch, SearchOutcome } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
+import { createId } from '../core/id';
 import { styles } from '../styles/workbench.stylex';
 import { AutoGrowTextarea } from './AutoGrowTextarea';
 import { canHighlight, describeOutcome } from './search-panel-model';
@@ -34,7 +35,7 @@ export function SearchPanel({ rootUri, grantId, onOpen }: {
     }
 
     const timer = setTimeout(() => {
-      const searchId = crypto.randomUUID();
+      const searchId = createId();
       cancelPending(latest);
       latest.current = searchId;
       setPhase('searching');

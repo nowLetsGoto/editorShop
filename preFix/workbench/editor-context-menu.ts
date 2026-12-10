@@ -22,7 +22,8 @@ function replaceShortcut(): string {
 // 这里不重复实现编辑逻辑，只决定顺序、分组与可用状态。
 export function buildEditorMenu(
   run: (command: EditorCommand) => void,
-  hasSelection: boolean
+  hasSelection: boolean,
+  extensionActions: ContextMenuItem[] = []
 ): ContextMenuItem[] {
   const command = (
     id: EditorCommand,
@@ -50,6 +51,8 @@ export function buildEditorMenu(
     { id: 'separator-find', separator: true },
     command('actions.find', '查找', modifier('F')),
     // 替换直接用 Monaco 自带 find widget（点左侧箭头展开替换），不自建面板。
-    command('editor.action.startFindReplaceAction', '替换', replaceShortcut())
+    command('editor.action.startFindReplaceAction', '替换', replaceShortcut()),
+    // 扩展动作统一放在最后，并用分隔线与内置编辑命令分开。
+    ...(extensionActions.length > 0 ? [{ id: 'separator-extensions', separator: true }, ...extensionActions] : [])
   ];
 }
