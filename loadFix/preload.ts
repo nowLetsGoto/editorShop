@@ -97,6 +97,8 @@ const api = {
     ipcRenderer.invoke('editor.searchExtensions', payload),
   listInstalledExtensions: (): Promise<InstalledExtensionDto[]> =>
     ipcRenderer.invoke('editor.listInstalledExtensions'),
+  repairExtensions: (): Promise<string[]> =>
+    ipcRenderer.invoke('editor.repairExtensions'),
   readExtensionIcon: (url: string): Promise<{ dataUrl?: string }> =>
     ipcRenderer.invoke('editor.readExtensionIcon', { url }),
   listExtensionBundles: (): Promise<DeclarativeBundle[]> =>

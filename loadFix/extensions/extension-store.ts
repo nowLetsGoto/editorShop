@@ -161,6 +161,27 @@ export async function removeInstalled(id: string): Promise<void> {
   await rm(path.join(extensionRoot(), 'packages', id), { recursive: true, force: true });
 }
 
+/** 删除某个扩展的指定版本目录（迁移完成后清理旧版本）。 */
+export async function removePackageVersion(id: string, version: string): Promise<void> {
+  await rm(packageDir(id, version), { recursive: true, force: true });
+}
+
+/**
+ * 旧版安装格式判定：新版 bundle 一定带 commands 字段（哪怕是空数组），
+ * 旧版编辑器只存了 themes/snippets/languages/executable 五件套，
+ * 且没有导出 extension/ 源码目录——这类扩展永远激活不了，需要重装迁移。
+ */
+export async function isLegacyInstall(record: InstalledRecord): Promise<boolean> {
+  try {
+    const raw = await readFile(path.join(packageDir(record.id, record.version), 'bundle.json'), 'utf8');
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    return typeof parsed === 'object' && parsed !== null && !('commands' in parsed);
+  } catch {
+    // 读不到或损坏：交给 listBundles 的容错逻辑处理，这里不判旧格式。
+    return false;
+  }
+}
+
 export async function listBundles(): Promise<DeclarativeBundle[]> {
   const records = await listInstalled();
   const bundles: DeclarativeBundle[] = [];

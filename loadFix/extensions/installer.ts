@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import { get } from 'node:https';
 import {
+  isLegacyInstall,
   isValidExtensionId,
   isValidVersion,
   listBundles,
   listInstalled,
   removeInstalled,
+  removePackageVersion,
   saveInstalled,
   type InstalledRecord
 } from './extension-store';
@@ -106,6 +108,35 @@ async function installOne(request: InstallRequest): Promise<{ record: InstalledR
 export async function uninstallExtension(id: string): Promise<void> {
   if (!isValidExtensionId(id)) throw new Error('扩展标识无效');
   await removeInstalled(id);
+}
+
+/**
+ * 旧版编辑器安装的扩展（只有 bundle.json、没有源码目录）永远无法激活，
+ * 启动时按市场最新包重装迁移一次。返回被修复的扩展 id。
+ * 依赖解析仍由调用方注入，和普通安装保持同一条数据来源。
+ */
+export async function repairInstalledExtensions(
+  resolve: (id: string) => Promise<InstallRequest | undefined>
+): Promise<string[]> {
+  const repaired: string[] = [];
+  for (const record of await listInstalled()) {
+    if (!(await isLegacyInstall(record))) continue;
+    const meta = await resolve(record.id).catch(() => undefined);
+    // 市场找不到就保持原样：激活时会明确报错，不悄悄删用户数据。
+    if (!meta) continue;
+    try {
+      await installExtension(meta);
+    } catch {
+      // 单个扩展修复失败不阻塞其它扩展；下次启动会再试。
+      continue;
+    }
+    // 新版本目录就位后再清理旧版本目录（同版本时是原地覆盖，无需清理）。
+    if (meta.version !== record.version) {
+      await removePackageVersion(record.id, record.version).catch(() => undefined);
+    }
+    repaired.push(record.id);
+  }
+  return repaired;
 }
 
 export { listBundles, listInstalled };

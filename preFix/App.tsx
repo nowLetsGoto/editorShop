@@ -1073,6 +1073,18 @@ export function App(): JSX.Element {
       .catch((error: unknown) => setNotice(errorMessage(error, '扩展激活失败')));
   };
 
+  // 侧栏抽屉里的激活入口：结果用提示条反馈，抽屉里的运行态会随 market.runtime 自动刷新。
+  const activateExtensionFromDrawer = (id: string): void => {
+    void market
+      .activate(id)
+      .then((state) => {
+        showToast(state.status === 'active'
+          ? `已激活${state.commands.length > 0 ? `，注册了 ${state.commands.length} 个命令（命令面板可运行）` : ''}。`
+          : `激活失败：${state.error ?? '未知错误'}`);
+      })
+      .catch((error: unknown) => setNotice(errorMessage(error, '扩展激活失败')));
+  };
+
   const isMac = useMemo(() => navigator.userAgent.includes('Mac'), []);
   // 面板里的条目由「已装清单 + 运行态」推导：扩展激活后同一条命令会自动变成可执行。
   // 内置命令和扩展命令共用同一个面板：多一条就多一个发现入口，不另造命令列表。
@@ -1350,8 +1362,13 @@ export function App(): JSX.Element {
                 <ExtensionConfigPanel
                   extension={market.installed.find((item) => item.id === configExtensionId)}
                   section={extensionSettings.sections.find((item) => item.id === configExtensionId)}
+                  bundle={configExtensionId ? market.bundles[configExtensionId] : undefined}
+                  runtime={configExtensionId ? market.runtime[configExtensionId] : undefined}
                   loading={extensionSettings.loading}
                   error={extensionSettings.error}
+                  onActivate={configExtensionId
+                    ? () => activateExtensionFromDrawer(configExtensionId)
+                    : undefined}
                   onUpdate={updateExtensionSetting}
                 />
               ) : sidebarView === 'extensions-market' ? (

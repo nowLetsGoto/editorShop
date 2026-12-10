@@ -75,7 +75,7 @@ import { pathAdapter } from '../platform/path';
 import { securityAdapter } from '../platform/security';
 import { GrantRegistry } from '../grants/grant-registry';
 import { searchExtensions } from '../extensions/registry-client';
-import { installExtensionWithDependencies, listBundles, listInstalled, uninstallExtension } from '../extensions/installer';
+import { installExtensionWithDependencies, listBundles, listInstalled, repairInstalledExtensions, uninstallExtension } from '../extensions/installer';
 import { fetchInstallRequest } from '../extensions/registry-client';
 import { readExtensionIcon } from '../extensions/icon-proxy';
 import {
@@ -464,6 +464,11 @@ export class IpcRouter {
       validateExtensionInstallRequest(payload);
       // 依赖一并装：市场里找不到的依赖跳过，激活时再明确报缺。
       return installExtensionWithDependencies(payload, fetchInstallRequest);
+    });
+    // 旧格式插件迁移：旧版编辑器装的包没有源码目录，启动时按市场重装一次。
+    ipcMain.handle('editor.repairExtensions', async (event) => {
+      assertTrustedSender(event);
+      return repairInstalledExtensions(fetchInstallRequest);
     });
     ipcMain.handle('editor.uninstallExtension', async (event, payload: unknown) => {
       assertTrustedSender(event);

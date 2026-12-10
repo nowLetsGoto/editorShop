@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { ExtensionSettingsSection, InstalledExtensionDto } from '../shared/protocol';
+import type { DeclarativeBundle, ExtensionSettingsSection, InstalledExtensionDto } from '../shared/protocol';
 import { ExtensionConfigPanel } from '../preFix/workbench/ExtensionConfigPanel';
 import { monogramTone } from '../preFix/workbench/ExtensionMonogram';
 
@@ -23,6 +23,23 @@ const section: ExtensionSettingsSection = {
     { key: 'oneDarkPro.editorTheme', type: 'string', default: 'One Dark Pro', enum: ['One Dark Pro', 'One Dark Pro Mix'] }
   ],
   values: {}
+};
+
+const executableBundle: DeclarativeBundle = {
+  id: extension.id,
+  themes: [],
+  snippets: [],
+  languages: [],
+  executable: true,
+  activationEvents: ['onStartupFinished'],
+  commands: [],
+  keybindings: [],
+  menus: [],
+  viewContainers: [],
+  views: [],
+  configuration: [],
+  dependencies: [],
+  extensionPack: []
 };
 
 const render = (props: Partial<Parameters<typeof ExtensionConfigPanel>[0]> = {}): string => renderToStaticMarkup(
@@ -55,6 +72,28 @@ describe('插件配置抽屉', () => {
 
   it('扩展已卸载时给出明确提示', () => {
     expect(render({ extension: undefined })).toContain('已卸载');
+  });
+
+  it('可执行扩展未激活时给激活入口，失败原因直接可见', () => {
+    const html = render({
+      bundle: executableBundle,
+      runtime: { id: extension.id, status: 'failed', commands: [], error: '扩展宿主已退出' },
+      onActivate: () => undefined
+    });
+
+    expect(html).toContain('激活插件');
+    expect(html).toContain('激活失败：扩展宿主已退出');
+  });
+
+  it('已激活时展示命令数量且不再出现激活入口', () => {
+    const html = render({
+      bundle: executableBundle,
+      runtime: { id: extension.id, status: 'active', commands: ['a', 'b'] },
+      onActivate: () => undefined
+    });
+
+    expect(html).not.toContain('激活插件');
+    expect(html).toContain('注册了 2 个命令');
   });
 });
 

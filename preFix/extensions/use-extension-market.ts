@@ -85,8 +85,10 @@ export function useExtensionMarket(active: boolean, workspaceRoot?: string): Ext
     setStatusById(next);
   };
 
-  // 启动时恢复：只自动激活「声明了开机激活」的扩展，其余等用户触发。
+  // 启动时恢复：先迁移旧格式安装（旧版编辑器装的包没有源码目录），再刷新列表；
+  // 只自动激活「声明了开机激活」的扩展，其余等用户触发。
   const restore = async (): Promise<void> => {
+    await editorAPI.repairExtensions().catch(() => [] as string[]);
     await refreshAll();
     const installedBundles = await editorAPI.listExtensionBundles();
     for (const bundle of startupExtensions(installedBundles)) {

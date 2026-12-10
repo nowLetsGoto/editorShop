@@ -84,6 +84,8 @@ export interface RendererEditorAPI {
   writeClipboardText(payload: ClipboardText): Promise<void>;
   searchExtensions(payload: ExtensionSearchRequest): Promise<ExtensionSearchResult>;
   listInstalledExtensions(): Promise<InstalledExtensionDto[]>;
+  /** 修复旧格式安装（缺源码目录的历史扩展），返回被重装的 id。 */
+  repairExtensions(): Promise<string[]>;
   readExtensionIcon(url: string): Promise<{ dataUrl?: string }>;
   listExtensionBundles(): Promise<DeclarativeBundle[]>;
   installExtension(payload: ExtensionInstallRequest): Promise<InstalledExtensionDto>;

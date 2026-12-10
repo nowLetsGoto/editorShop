@@ -101,4 +101,26 @@ describe('扩展仓库', () => {
       { id: 'vscode-git-theme-0', label: 'One Dark Pro', uiTheme: 'vs-dark', json: '{"colors":{}}' }
     ]);
   });
+
+  it('isLegacyInstall 只认旧格式：无 commands 字段的 bundle', async () => {
+    await store.saveInstalled(record, bundle);
+    expect(await store.isLegacyInstall(record)).toBe(false);
+
+    const file = path.join(store.packageDir(record.id, record.version), 'bundle.json');
+    // 旧版编辑器只存五件套，没有 commands/configuration/views 等字段。
+    await writeFile(file, JSON.stringify({ id: record.id, themes: [], snippets: [], languages: [], executable: true }), 'utf8');
+    expect(await store.isLegacyInstall(record)).toBe(true);
+
+    // 损坏的 bundle 不判旧格式：listBundles 的容错逻辑会跳过它。
+    await writeFile(file, '{broken', 'utf8');
+    expect(await store.isLegacyInstall(record)).toBe(false);
+  });
+
+  it('removePackageVersion 只删指定版本目录，不动安装记录', async () => {
+    await store.saveInstalled(record, bundle);
+    await store.removePackageVersion(record.id, record.version);
+
+    await expect(stat(store.packageDir(record.id, record.version))).rejects.toThrow();
+    expect(await store.listInstalled()).toHaveLength(1);
+  });
 });
