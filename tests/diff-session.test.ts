@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
+import { zhT } from '../preFix/i18n/translate';
 import { DocumentController } from '../preFix/core/document-controller';
 import type { GitFileDiff } from '../shared/protocol';
+import { SETTINGS_URI } from '../preFix/workbench/tab-uris';
 import {
   buildCommitDiffSession,
   buildTabs,
@@ -70,13 +72,13 @@ describe('差异会话', () => {
   });
 
   it('标签明确区分暂存差异与工作区差异的快照来源', () => {
-    expect(sideLabel(session({ staged: true }), 'original')).toBe('改动前 · HEAD');
-    expect(sideLabel(session({ staged: true }), 'modified')).toBe('改动后 · 暂存');
-    expect(sideLabel(session({ staged: false }), 'original')).toBe('改动前 · 索引');
-    expect(sideLabel(session({ staged: false }), 'modified')).toBe('改动后 · 工作区');
+    expect(sideLabel(session({ staged: true }), 'original', zhT)).toBe('改动前 · HEAD');
+    expect(sideLabel(session({ staged: true }), 'modified', zhT)).toBe('改动后 · 暂存');
+    expect(sideLabel(session({ staged: false }), 'original', zhT)).toBe('改动前 · 索引');
+    expect(sideLabel(session({ staged: false }), 'modified', zhT)).toBe('改动后 · 工作区');
     // 历史提交两侧都是快照，标签写明是哪个提交。
-    expect(sideLabel(session({ staged: true, commitHash: 'c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' }), 'original')).toBe('改动前 · c78d3a7');
-    expect(sideLabel(session({ staged: true, commitHash: 'c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' }), 'modified')).toBe('改动后 · c78d3a7');
+    expect(sideLabel(session({ staged: true, commitHash: 'c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' }), 'original', zhT)).toBe('改动前 · c78d3a7');
+    expect(sideLabel(session({ staged: true, commitHash: 'c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d' }), 'modified', zhT)).toBe('改动后 · c78d3a7');
   });
 
   it('dirty 右侧切换到其他 pair 需要确认，同一 pair 不打断编辑', () => {
@@ -100,7 +102,7 @@ describe('差异会话', () => {
 
 describe('buildTabs', () => {
   it('没有会话时逐文档一页，标题取文件名', () => {
-    const items = buildTabs([makeDocument('/repo/a.ts'), makeDocument('/repo/b.ts', true)], undefined);
+    const items = buildTabs([makeDocument('/repo/a.ts'), makeDocument('/repo/b.ts', true)], undefined, zhT);
 
     expect(items).toEqual([
       { uri: '/repo/a.ts', title: 'a.ts', dirty: false },
@@ -109,7 +111,7 @@ describe('buildTabs', () => {
   });
 
   it('暂存差异：两个虚拟页签追加在末尾，顺序是改动前 → 改动后', () => {
-    const items = buildTabs([makeDocument('/repo/a.ts')], session({ staged: true }));
+    const items = buildTabs([makeDocument('/repo/a.ts')], session({ staged: true }), zhT);
 
     expect(items.map((item) => item.title)).toEqual(['a.ts', '改动前 · app.ts', '改动后 · app.ts']);
     expect(items[2].uri).toBe(diffTabUri('modified', 'src/app.ts'));
@@ -118,7 +120,7 @@ describe('buildTabs', () => {
   it('工作区差异：改动后就是真实文档，不能出现两个同名页签', () => {
     const fileUri = '/repo/src/app.ts';
     const current = session({ modifiedUri: fileUri, editable: true });
-    const items = buildTabs([makeDocument('/repo/a.ts'), makeDocument(fileUri)], current);
+    const items = buildTabs([makeDocument('/repo/a.ts'), makeDocument(fileUri)], current, zhT);
 
     // 真实文档被摘出常规列表，只以「改动后」的身份出现一次。
     expect(items.map((item) => item.uri)).toEqual([
@@ -128,8 +130,19 @@ describe('buildTabs', () => {
     ]);
     expect(items.filter((item) => item.uri === fileUri)).toHaveLength(1);
 
-    const dirtyItems = buildTabs([makeDocument(fileUri, true)], current);
+    const dirtyItems = buildTabs([makeDocument(fileUri, true)], current, zhT);
     expect(dirtyItems[dirtyItems.length - 1].dirty).toBe(true);
+  });
+
+  it('设置页签打开时追加在末尾，关闭时不出现在标签栏', () => {
+    const documents = [makeDocument('/repo/a.ts')];
+
+    const withSettings = buildTabs(documents, undefined, zhT, true);
+    expect(withSettings.map((item) => item.uri)).toEqual(['/repo/a.ts', SETTINGS_URI]);
+    expect(withSettings[1].title).toBe('设置');
+
+    const withoutSettings = buildTabs(documents, undefined, zhT, false);
+    expect(withoutSettings.map((item) => item.uri)).toEqual(['/repo/a.ts']);
   });
 });
 

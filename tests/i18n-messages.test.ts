@@ -104,8 +104,8 @@ describe('消息描述符与单复数', () => {
     const enT = createTranslator('en');
     expect(tCount(enT, 'statusBar.changes', 1)).toBe('1 file changed');
     expect(tCount(enT, 'statusBar.changes', 2)).toBe('2 files changed');
-    expect(tCount(enT, 'extensions.results', 3)).toBe('3 results');
-    expect(tCount(enT, 'extensions.results', 1)).toBe('1 result');
+    expect(tCount(enT, 'git.commitCount', 3)).toBe('Will commit 3 files');
+    expect(tCount(enT, 'git.commitCount', 1)).toBe('Will commit 1 file');
     expect(tCount(zhT, 'statusBar.changes', 1)).toBe('1 个文件有改动');
     expect(tCount(enT, 'activityBar.badge', 1, { label: 'Explorer' })).toBe('Explorer (1 change)');
     expect(tCount(enT, 'activityBar.badge', 4, { label: 'Explorer' })).toBe('Explorer (4 changes)');

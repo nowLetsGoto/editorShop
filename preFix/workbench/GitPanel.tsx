@@ -2,18 +2,20 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import type { GitChange, GitCommitSummary, GitStatus } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
+import { useT } from '../i18n/I18nProvider';
+import { tCount, type Translate } from '../i18n/translate';
 import { styles } from '../styles/workbench.stylex';
 import { IconDiscard, IconGotoChange, IconMinus, IconPlus, IconRefresh, IconSourceControl } from './icons';
 import { GitGraphPanel } from './GitGraphPanel';
 import { FileTypeIcon } from './FileTypeIcon';
 import { ContextMenu } from './ContextMenu';
 import {
-  GIT_IDENTITY_COMMANDS,
   canDiscardChange,
   dirName,
   discardablePaths,
   fileName,
   formatRelativeTime,
+  gitIdentityCommands,
   identityText,
   splitChanges,
   statusLabel,
@@ -66,6 +68,7 @@ export function GitPanel({
   onStage, onUnstage, onDiscard, onDiscardAll, onCommit, onOpenCommit, onOpenTerminal, onToggleBlame, onReveal,
   onOpenCommitFile, refreshKey, root
 }: GitPanelProps): JSX.Element {
+  const t = useT();
   const [message, setMessage] = useState('');
   const [committing, setCommitting] = useState(false);
   const [copied, setCopied] = useState<string>();
@@ -90,45 +93,47 @@ export function GitPanel({
   };
 
   if (!rootUri) {
-    return <section {...stylex.props(styles.gitPanel)}><p {...stylex.props(styles.sidebarHint)}>请先打开一个文件夹</p></section>;
+    return <section {...stylex.props(styles.gitPanel)}><p {...stylex.props(styles.sidebarHint)}>{t('app.openFolderFirst')}</p></section>;
   }
 
   if (error) {
     return (
-      <section {...stylex.props(styles.gitPanel)} aria-label="源代码管理">
+      <section {...stylex.props(styles.gitPanel)} aria-label={t('git.title')}>
         <header {...stylex.props(styles.gitHeader)}>
-          <strong>源代码管理</strong>
-          <button type="button" aria-label="刷新 Git 状态" title="刷新" {...stylex.props(styles.gitIconButton)} onClick={onRefresh}>
+          <strong>{t('git.title')}</strong>
+          <button type="button" aria-label={t('git.refreshAria')} title={t('git.refresh')} {...stylex.props(styles.gitIconButton)} onClick={onRefresh}>
             <IconRefresh size={16} />
           </button>
         </header>
         <p {...stylex.props(styles.sidebarHint)}>{error}</p>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onRefresh}>重试</button>
+        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onRefresh}>{t('common.retry')}</button>
       </section>
     );
   }
 
   if (!status) {
     return (
-      <section {...stylex.props(styles.gitPanel)} aria-label="源代码管理">
-        <header {...stylex.props(styles.gitHeader)}><strong>源代码管理</strong></header>
-        <p {...stylex.props(styles.sidebarHint)}>{loading ? '正在读取 Git 状态…' : '暂无 Git 状态'}</p>
+      <section {...stylex.props(styles.gitPanel)} aria-label={t('git.title')}>
+        <header {...stylex.props(styles.gitHeader)}><strong>{t('git.title')}</strong></header>
+        <p {...stylex.props(styles.sidebarHint)}>{loading ? t('git.loading') : t('git.noStatus')}</p>
       </section>
     );
   }
 
   if (!status.isRepo) {
     return (
-      <section {...stylex.props(styles.gitPanel)} aria-label="源代码管理">
+      <section {...stylex.props(styles.gitPanel)} aria-label={t('git.title')}>
         <header {...stylex.props(styles.gitHeader)}>
-          <strong>源代码管理</strong>
-          <button type="button" aria-label="刷新 Git 状态" title="刷新" {...stylex.props(styles.gitIconButton)} onClick={onRefresh}>
+          <strong>{t('git.title')}</strong>
+          <button type="button" aria-label={t('git.refreshAria')} title={t('git.refresh')} {...stylex.props(styles.gitIconButton)} onClick={onRefresh}>
             <IconRefresh size={16} />
           </button>
         </header>
-        <p {...stylex.props(styles.sidebarHint)}>当前文件夹不是 Git 仓库。</p>
-        <p {...stylex.props(styles.sidebarHint)}>可在终端执行 <code {...stylex.props(styles.gitCommandInline)}>git init</code> 初始化。</p>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>在终端中打开</button>
+        <p {...stylex.props(styles.sidebarHint)}>{t('git.notRepo')}</p>
+        <p {...stylex.props(styles.sidebarHint)}>
+          {t('git.initHintPrefix')} <code {...stylex.props(styles.gitCommandInline)}>git init</code> {t('git.initHintSuffix')}
+        </p>
+        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('common.openInTerminal')}</button>
       </section>
     );
   }
@@ -152,13 +157,13 @@ export function GitPanel({
   };
 
   return (
-    <section {...stylex.props(styles.gitPanel)} aria-label="源代码管理">
+    <section {...stylex.props(styles.gitPanel)} aria-label={t('git.title')}>
       <header {...stylex.props(styles.gitHeader)}>
-        <strong>源代码管理</strong>
+        <strong>{t('git.title')}</strong>
         <button
           type="button"
-          aria-label="刷新 Git 状态"
-          title="刷新"
+          aria-label={t('git.refreshAria')}
+          title={t('git.refresh')}
           disabled={loading}
           {...stylex.props(styles.gitIconButton)}
           onClick={onRefresh}
@@ -169,8 +174,11 @@ export function GitPanel({
 
       <div {...stylex.props(styles.gitBranchRow)}>
         <span {...stylex.props(styles.gitBranchIcon)}><IconSourceControl size={16} /></span>
-        <span {...stylex.props(styles.gitBranchName)} title={status.upstream ? `跟踪 ${status.upstream}` : '未设置上游分支'}>
-          {status.branch ?? 'HEAD（游离）'}
+        <span
+          {...stylex.props(styles.gitBranchName)}
+          title={status.upstream ? t('git.tracking', { upstream: status.upstream }) : t('git.noUpstream')}
+        >
+          {status.branch ?? t('git.detached')}
         </span>
         {status.ahead > 0 && <span {...stylex.props(styles.gitBranchDelta)}>↑{status.ahead}</span>}
         {status.behind > 0 && <span {...stylex.props(styles.gitBranchDelta)}>↓{status.behind}</span>}
@@ -178,26 +186,26 @@ export function GitPanel({
 
       {/* 身份常驻显示：用户随时能看到提交会用谁的名义，缺配置时下面再展开可复制的命令。 */}
       <div {...stylex.props(styles.gitIdentityRow)}>
-        <span>身份</span>
-        <span {...stylex.props(styles.gitIdentityValue)} title={identityText(status.identity)}>
-          {identityText(status.identity)}
+        <span>{t('git.identity')}</span>
+        <span {...stylex.props(styles.gitIdentityValue)} title={identityText(t, status.identity)}>
+          {identityText(t, status.identity)}
         </span>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>在终端中配置</button>
+        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('git.configureInTerminal')}</button>
       </div>
 
       {missingIdentity && (
         <div {...stylex.props(styles.gitIdentityCard)}>
-          <strong {...stylex.props(styles.gitIdentityTitle)}>未配置 Git 身份</strong>
-          <p {...stylex.props(styles.gitIdentityText)}>提交需要 user.name 与 user.email。在终端执行一次即可写入全局配置：</p>
-          {GIT_IDENTITY_COMMANDS.map((command) => (
+          <strong {...stylex.props(styles.gitIdentityTitle)}>{t('git.identityMissing')}</strong>
+          <p {...stylex.props(styles.gitIdentityText)}>{t('git.identityHint')}</p>
+          {gitIdentityCommands(t).map((command) => (
             <div key={command} {...stylex.props(styles.gitCommandRow)}>
               <code {...stylex.props(styles.gitCommand, styles.gitCommandText)}>{command}</code>
               <button type="button" {...stylex.props(styles.gitCopyButton)} onClick={() => void copy(command)}>
-                {copied === command ? '已复制' : '复制'}
+                {copied === command ? t('common.copied') : t('common.copy')}
               </button>
             </div>
           ))}
-          <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>在终端中打开当前文件夹</button>
+          <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('git.openFolderInTerminal')}</button>
         </div>
       )}
 
@@ -205,8 +213,8 @@ export function GitPanel({
         <textarea
           rows={3}
           value={message}
-          placeholder="提交信息（⌘Enter 提交）"
-          aria-label="提交信息"
+          placeholder={t('git.commitMessagePlaceholder')}
+          aria-label={t('git.commitMessageAria')}
           {...stylex.props(styles.gitCommitInput)}
           onChange={(event) => setMessage(event.currentTarget.value)}
           onKeyDown={(event) => {
@@ -222,7 +230,7 @@ export function GitPanel({
           {...stylex.props(styles.gitCommitButton)}
           onClick={() => void submit()}
         >
-          {working ? '提交中…' : '提交'}
+          {working ? t('git.committing') : t('git.commit')}
         </button>
         <div {...stylex.props(styles.gitCommitRow)}>
           <label {...stylex.props(styles.gitToggle)}>
@@ -232,10 +240,10 @@ export function GitPanel({
               disabled={working}
               onChange={(event) => onToggleStageAll(event.currentTarget.checked)}
             />
-            暂存所有更改
+            {t('git.stageAll')}
           </label>
           <span {...stylex.props(styles.gitCommitHint)}>
-            {willCommit > 0 ? `将提交 ${willCommit} 个文件` : '没有可提交的更改'}
+            {willCommit > 0 ? tCount(t, 'git.commitCount', willCommit) : t('git.noChangesToCommit')}
           </span>
         </div>
       </div>
@@ -243,9 +251,10 @@ export function GitPanel({
       {/* 两组常驻：即使为空也保留标题与 0 计数。清空状态由计数与按钮的禁用态表达，
           不再另加一行提示——那行会和两个 0 重复说同一件事。 */}
       <GitSection
-        title="暂存的更改"
+        t={t}
+        title={t('git.stagedChanges')}
         changes={staged}
-        actionLabel="取消暂存"
+        actionLabel={t('git.unstage')}
         actionIcon="minus"
         busy={working}
         onOpenDiff={onOpenDiff}
@@ -255,9 +264,10 @@ export function GitPanel({
         onActionAll={() => onUnstage(staged.map((change) => change.path))}
       />
       <GitSection
-        title="更改"
+        t={t}
+        title={t('git.changes')}
         changes={unstaged}
-        actionLabel="暂存"
+        actionLabel={t('git.stage')}
         actionIcon="plus"
         busy={working}
         onOpenDiff={onOpenDiff}
@@ -268,17 +278,17 @@ export function GitPanel({
         onActionAll={() => onStage(unstaged.map((change) => change.path))}
       />
 
-      {status.truncated && <p {...stylex.props(styles.sidebarHint)}>变更过多，列表已截断。</p>}
+      {status.truncated && <p {...stylex.props(styles.sidebarHint)}>{t('git.truncated')}</p>}
 
       {/* 提交图放在「更改」下面：文件分组回答「现在改了什么」，提交图回答「这些改动怎么来的」。 */}
       <GitGraphPanel root={root} busy={working} refreshKey={refreshKey} onOpenCommitFile={onOpenCommitFile} />
 
       {activePath && (
         <div {...stylex.props(styles.gitHistory)}>
-          <div {...stylex.props(styles.gitSectionTitle)}>文件历史 · {fileName(activePath)}</div>
-          {historyLoading && <p {...stylex.props(styles.sidebarHint)}>正在读取历史…</p>}
+          <div {...stylex.props(styles.gitSectionTitle)}>{t('git.fileHistory', { name: fileName(activePath) })}</div>
+          {historyLoading && <p {...stylex.props(styles.sidebarHint)}>{t('git.readingHistory')}</p>}
           {!historyLoading && history.length === 0 && (
-            <p {...stylex.props(styles.sidebarHint)}>该文件还没有提交记录。</p>
+            <p {...stylex.props(styles.sidebarHint)}>{t('git.noHistory')}</p>
           )}
           {history.map((commit) => (
             <button
@@ -288,9 +298,9 @@ export function GitPanel({
               {...stylex.props(styles.gitHistoryRow)}
               onClick={() => onOpenCommit(commit.hash)}
             >
-              <span {...stylex.props(styles.gitHistorySubject)}>{commit.subject || '(无提交信息)'}</span>
+              <span {...stylex.props(styles.gitHistorySubject)}>{commit.subject || t('git.noCommitMessage')}</span>
               <span {...stylex.props(styles.gitHistoryMeta)}>
-                {commit.author} · {formatRelativeTime(commit.time)} · {commit.shortHash}
+                {commit.author} · {formatRelativeTime(t, commit.time)} · {commit.shortHash}
               </span>
             </button>
           ))}
@@ -304,9 +314,9 @@ export function GitPanel({
             checked={blameInline}
             onChange={(event) => onToggleBlame(event.currentTarget.checked)}
           />
-          行内 blame
+          {t('git.inlineBlame')}
         </label>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>终端</button>
+        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('common.terminal')}</button>
       </footer>
 
       {menu && (
@@ -314,8 +324,8 @@ export function GitPanel({
           x={menu.x}
           y={menu.y}
           items={[
-            { id: 'copy-relative-path', label: '复制相对路径', onSelect: () => void copy(menu.path) },
-            { id: 'reveal-in-finder', label: '在 Finder 中显示', onSelect: () => onReveal(menu.path) }
+            { id: 'copy-relative-path', label: t('common.copyRelativePath'), onSelect: () => void copy(menu.path) },
+            { id: 'reveal-in-finder', label: t('common.revealInFinder'), onSelect: () => onReveal(menu.path) }
           ]}
           onClose={() => setMenu(undefined)}
         />
@@ -328,7 +338,9 @@ export function GitPanel({
 // 全量按钮只是在前面加「全部」，不再单独维护一套文案。
 // 分组头部的操作全部用图标：侧栏很窄，文字按钮会把标题挤成两行；
 // 计数嵌进暂存/取消暂存按钮里（与 Trae 一致），空组时退回成纯计数徽标。
-function GitSection({ title, changes, actionLabel, actionIcon, busy, onOpenDiff, onAction, onActionAll, onDiscard, onDiscardAll, onContextMenu }: {
+function GitSection({ t, title, changes, actionLabel, actionIcon, busy, onOpenDiff, onAction, onActionAll, onDiscard, onDiscardAll, onContextMenu }: {
+  /** 纯展示文案在组件内部继续派生，t 一层层传下去而不是各自 useT，便于单测直接渲染子组件。 */
+  t: Translate;
   title: string;
   changes: GitChange[];
   actionLabel: string;
@@ -347,7 +359,7 @@ function GitSection({ title, changes, actionLabel, actionIcon, busy, onOpenDiff,
   // 折叠状态由分组自己持有：只影响自己的行，上层不需要知道，也不必跨会话保存。
   const [open, setOpen] = useState(true);
   const discardable = discardablePaths(changes);
-  const actionTitle = `${actionLabel}本组全部 ${changes.length} 个文件`;
+  const actionTitle = t('git.groupAction', { action: actionLabel, count: changes.length });
 
   return (
     <div {...stylex.props(styles.gitSection)}>
@@ -367,8 +379,8 @@ function GitSection({ title, changes, actionLabel, actionIcon, busy, onOpenDiff,
               <button
                 type="button"
                 disabled={busy}
-                aria-label={`撤回本组全部 ${discardable.length} 个改动`}
-                title="撤回本组全部改动"
+                aria-label={tCount(t, 'git.groupDiscard', discardable.length)}
+                title={t('git.groupDiscardAll')}
                 {...stylex.props(styles.gitIconButton)}
                 onClick={() => onDiscardAll(discardable)}
               >
@@ -395,6 +407,7 @@ function GitSection({ title, changes, actionLabel, actionIcon, busy, onOpenDiff,
       {open && changes.map((change) => (
         <GitFileRow
           key={`${change.staged ? 's' : 'w'}:${change.path}`}
+          t={t}
           change={change}
           actionLabel={actionLabel}
           actionIcon={actionIcon}
@@ -412,7 +425,9 @@ function GitSection({ title, changes, actionLabel, actionIcon, busy, onOpenDiff,
 // 单行 = 类型图标 + 文件名 + 目录 + 悬停动作 + 状态字母。
 // 动作按钮常驻挂载、用 visibility 隐藏：卸载会让悬停时行宽变化，鼠标下的按钮跑掉，
 // 首次点击就丢了（终端列表踩过同一个坑）。
-function GitFileRow({ change, actionLabel, actionIcon, busy, onOpenDiff, onAction, onDiscard, onContextMenu }: {
+function GitFileRow({ t, change, actionLabel, actionIcon, busy, onOpenDiff, onAction, onDiscard, onContextMenu }: {
+  /** t 从分组传入：这一层只拼模板，文案来源保持单一。 */
+  t: Translate;
   change: GitChange;
   actionLabel: string;
   actionIcon: 'plus' | 'minus';
@@ -441,7 +456,7 @@ function GitFileRow({ change, actionLabel, actionIcon, busy, onOpenDiff, onActio
     >
       <button
         type="button"
-        title={`${statusLabel(change.kind)} · ${change.path}`}
+        title={`${statusLabel(t, change.kind)} · ${change.path}`}
         {...stylex.props(styles.gitFileButton)}
         onClick={() => onOpenDiff(change.path, change.staged)}
       >
@@ -459,8 +474,8 @@ function GitFileRow({ change, actionLabel, actionIcon, busy, onOpenDiff, onActio
       <span {...stylex.props(styles.gitFileActions, hidden)}>
         <button
           type="button"
-          aria-label={`打开改动并定位 ${change.path}`}
-          title="打开改动并定位"
+          aria-label={t('git.openChangeAt', { path: change.path })}
+          title={t('git.openChange')}
           aria-hidden={!hovered}
           tabIndex={hovered ? 0 : -1}
           disabled={!hovered}
@@ -472,8 +487,8 @@ function GitFileRow({ change, actionLabel, actionIcon, busy, onOpenDiff, onActio
         {canDiscard && (
           <button
             type="button"
-            aria-label={`撤回改动 ${change.path}`}
-            title="撤回改动"
+            aria-label={t('git.discardChangeAt', { path: change.path })}
+            title={t('git.discardChange')}
             aria-hidden={!hovered}
             tabIndex={hovered ? 0 : -1}
             disabled={!hovered || busy}
@@ -501,7 +516,7 @@ function GitFileRow({ change, actionLabel, actionIcon, busy, onOpenDiff, onActio
         </button>
       </span>
 
-      <span {...stylex.props(styles.gitFileLetter)} title={statusLabel(change.kind)}>
+      <span {...stylex.props(styles.gitFileLetter)} title={statusLabel(t, change.kind)}>
         {statusLetter(change.kind)}
       </span>
     </div>

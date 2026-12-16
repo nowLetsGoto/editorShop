@@ -3,6 +3,8 @@ import type { DocumentController } from '../core/document-controller';
 import type { DiffSide } from './DiffSidePane';
 import type { TabItem } from './Tabs';
 import { fileName } from './git-panel-model';
+import { SETTINGS_URI } from './tab-uris';
+import type { Translate } from '../i18n/translate';
 
 // 一次「查看改动」= 两个页签：改动前是只读快照，改动后是快照或磁盘上的真实文件。
 // 未暂存时右侧就是真实文件，所以会话只记住它的 uri，内容与编辑全部交给文档本身，
@@ -65,14 +67,16 @@ export function requiresDirtyDiffSwitchConfirmation(
   return dirty && !isSameDiffTarget(session, path, staged);
 }
 
-/** 为左右独立标签栏提供明确的快照来源。 */
-export function sideLabel(session: Pick<DiffSession, 'staged' | 'commitHash'>, side: DiffSide): string {
+/** 为左右独立标签栏提供明确的快照来源；接收 t 是因为标签文案要随语言切换。 */
+export function sideLabel(session: Pick<DiffSession, 'staged' | 'commitHash'>, side: DiffSide, t: Translate): string {
   if (session.commitHash) {
     const short = session.commitHash.slice(0, 7);
-    return side === 'original' ? `改动前 · ${short}` : `改动后 · ${short}`;
+    return side === 'original'
+      ? t('diff.sideBeforeShort', { short })
+      : t('diff.sideAfterShort', { short });
   }
-  if (session.staged) return side === 'original' ? '改动前 · HEAD' : '改动后 · 暂存';
-  return side === 'original' ? '改动前 · 索引' : '改动后 · 工作区';
+  if (session.staged) return side === 'original' ? t('diff.sideBeforeHead') : t('diff.sideAfterStaged');
+  return side === 'original' ? t('diff.sideBeforeIndex') : t('diff.sideAfterWorktree');
 }
 
 /**
@@ -115,17 +119,29 @@ export function sessionSide(uri: string | undefined, session: DiffSession | unde
   return undefined;
 }
 
-// 标签栏 = 真实文档 + 会话的两个页签。会话的「改动后」可能就是某个真实文档，
+// 标签栏 = 真实文档 + 会话的两个页签 + 可选的设置页签。会话的「改动后」可能就是某个真实文档，
 // 所以先把它从常规列表里摘掉、再按会话的顺序补回来，同一个文件才不会出现两个页签。
-export function buildTabs(documents: DocumentController[], session: DiffSession | undefined): TabItem[] {
+// 设置页签不是文档，不进入注册表，只在打开时追加在最后。
+// t 由调用方传入：页签标题属于 UI 文案，不能冻结在模块加载时。
+export function buildTabs(
+  documents: DocumentController[],
+  session: DiffSession | undefined,
+  t: Translate,
+  settingsOpen = false
+): TabItem[] {
   const items: TabItem[] = documents
     .filter((document) => document.uri !== session?.originalUri && document.uri !== session?.modifiedUri)
     .map((document) => ({ uri: document.uri, title: fileName(document.uri), dirty: document.dirty }));
-  if (!session) return items;
-  const modifiedDocument = documents.find((document) => document.uri === session.modifiedUri);
-  return [
+  const withSession: TabItem[] = !session ? items : [
     ...items,
-    { uri: session.originalUri, title: `改动前 · ${session.title}` },
-    { uri: session.modifiedUri, title: `改动后 · ${session.title}`, dirty: modifiedDocument?.dirty }
+    { uri: session.originalUri, title: t('diff.sideBeforeSession', { title: session.title }) },
+    {
+      uri: session.modifiedUri,
+      title: t('diff.sideAfterSession', { title: session.title }),
+      dirty: documents.find((document) => document.uri === session.modifiedUri)?.dirty
+    }
   ];
+  return settingsOpen
+    ? [...withSession, { uri: SETTINGS_URI, title: t('settings.title') }]
+    : withSession;
 }

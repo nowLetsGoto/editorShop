@@ -1,6 +1,8 @@
 import * as stylex from '@stylexjs/stylex';
 import type { GitDiffHunk } from '../../shared/protocol';
 import { styles } from '../styles/workbench.stylex';
+import { useT } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/translate';
 import { overviewLaneMarks, type OverviewLaneMark, type OverviewMark } from './diff-overview-model';
 
 /** 点一块之后两侧各自要滚到的行。 */
@@ -13,9 +15,9 @@ type LaneSide = 'original' | 'modified';
 
 // 双车道的顺序就是显示顺序：左红（删除）、右绿（新增），
 // 与「改动前在左、改动后在右」的方向一致，看标尺不用换脑子。
-const LANES: ReadonlyArray<{ side: LaneSide; verb: string }> = [
-  { side: 'original', verb: '删除' },
-  { side: 'modified', verb: '新增' }
+const LANES: ReadonlyArray<{ side: LaneSide; verbKey: 'diff.verbDelete' | 'diff.verbAdd' }> = [
+  { side: 'original', verbKey: 'diff.verbDelete' },
+  { side: 'modified', verbKey: 'diff.verbAdd' }
 ];
 
 /**
@@ -32,37 +34,41 @@ export function DiffOverviewRuler({ hunks, originalLines, modifiedLines, onJump 
   modifiedLines: number;
   onJump: (jump: OverviewJump) => void;
 }): JSX.Element | null {
+  const t = useT();
   const lanes = LANES.map((lane) => ({
     ...lane,
+    verb: t(lane.verbKey),
     entries: overviewLaneMarks(hunks, lane.side, lane.side === 'original' ? originalLines : modifiedLines)
   }));
   // 一条块都没有就别留空壳：12px 宽的空壳会挡住编辑器右缘的鼠标事件。
   if (lanes.every((lane) => lane.entries.length === 0)) return null;
 
   return (
-    <div role="group" aria-label="改动概览" {...stylex.props(styles.diffOverview)}>
+    <div role="group" aria-label={t('diff.overview')} {...stylex.props(styles.diffOverview)}>
       {lanes.map((lane) => (
         <div key={lane.side} {...stylex.props(styles.diffOverviewLane)}>
-          {lane.entries.map((entry) => renderMark(lane.side, lane.verb, entry, onJump))}
+          {lane.entries.map((entry) => renderMark(lane.side, lane.verb, entry, onJump, t))}
         </div>
       ))}
     </div>
   );
 }
 
+/** 渲染单个改动块按钮；t 由标尺传入，让 title/aria 随语言切换。 */
 function renderMark(
   side: LaneSide,
   verb: string,
   { mark, hunk }: OverviewLaneMark,
-  onJump: (jump: OverviewJump) => void
+  onJump: (jump: OverviewJump) => void,
+  t: Translate
 ): JSX.Element {
   const color = side === 'original' ? styles.diffOverviewRemoved : styles.diffOverviewAdded;
   return (
     <button
       key={`${side}-${mark.start}-${mark.end}`}
       type="button"
-      title={`${verb} ${mark.lines} 行 · 第 ${mark.start} 行`}
-      aria-label={`跳转到第 ${mark.start} 行的${verb}改动`}
+      title={t('diff.markTitle', { verb, lines: mark.lines, start: mark.start })}
+      aria-label={t('diff.jumpMark', { start: mark.start, verb })}
       {...stylex.props(styles.diffOverviewMark, color)}
       style={markPosition(mark)}
       // 直接取 hunk 两侧各自的 start：红绿两条车道点同一处改动必然给出同一个跳转目标，

@@ -4,6 +4,7 @@ import type * as monacoTypes from 'monaco-editor/esm/vs/editor/editor.api.js';
 import { styles } from '../styles/workbench.stylex';
 import { MONACO_SCROLLBAR } from '../editor/scrollbar';
 import { IconClose } from './icons';
+import { useT } from '../i18n/I18nProvider';
 
 let diffLanguageReady = false;
 
@@ -84,6 +85,10 @@ export function DiffPane({ title, subtitle, text, fontSize, revealFirstHunk, onC
   revealFirstHunk?: boolean;
   onClose: () => void;
 }): JSX.Element {
+  const t = useT();
+  // 异步 import 的 catch 在挂载后执行，用 ref 取当前语言，避免重建 Monaco 实例。
+  const tRef = useRef(t);
+  tRef.current = t;
   const hostRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -101,7 +106,7 @@ export function DiffPane({ title, subtitle, text, fontSize, revealFirstHunk, onC
         model = mounted.model;
       })
       .catch(() => {
-        if (!disposed) host.textContent = '差异视图加载失败';
+        if (!disposed) host.textContent = tRef.current('diff.viewFailed');
       });
 
     return () => {
@@ -112,11 +117,11 @@ export function DiffPane({ title, subtitle, text, fontSize, revealFirstHunk, onC
   }, [text, fontSize, revealFirstHunk]);
 
   return (
-    <section {...stylex.props(styles.diffPane)} aria-label={`差异：${title}`}>
+    <section {...stylex.props(styles.diffPane)} aria-label={t('diff.aria', { title })}>
       <header {...stylex.props(styles.diffHeader)}>
         <span {...stylex.props(styles.diffTitle)}>{title}</span>
         {subtitle && <span {...stylex.props(styles.diffSubtitle)}>{subtitle}</span>}
-        <button type="button" aria-label="关闭差异视图" title="关闭" {...stylex.props(styles.diffClose)} onClick={onClose}>
+        <button type="button" aria-label={t('diff.closeView')} title={t('common.close')} {...stylex.props(styles.diffClose)} onClick={onClose}>
           <IconClose />
         </button>
       </header>

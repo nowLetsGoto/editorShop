@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { zhT } from '../preFix/i18n/translate';
 import type { GitStatus } from '../shared/protocol';
 import {
   absolutePath,
@@ -106,18 +107,18 @@ describe('formatRelativeTime', () => {
   const now = 1_700_000_000_000;
 
   it('describes recent times in Chinese', () => {
-    expect(formatRelativeTime(now / 1000, now)).toBe('刚刚');
-    expect(formatRelativeTime(now / 1000 - 90, now)).toBe('1 分钟前');
-    expect(formatRelativeTime(now / 1000 - 3 * 3600, now)).toBe('3 小时前');
-    expect(formatRelativeTime(now / 1000 - 5 * 86_400, now)).toBe('5 天前');
+    expect(formatRelativeTime(zhT, now / 1000, now)).toBe('刚刚');
+    expect(formatRelativeTime(zhT, now / 1000 - 90, now)).toBe('1 分钟前');
+    expect(formatRelativeTime(zhT, now / 1000 - 3 * 3600, now)).toBe('3 小时前');
+    expect(formatRelativeTime(zhT, now / 1000 - 5 * 86_400, now)).toBe('5 天前');
   });
 
   it('falls back to an absolute date after a month', () => {
-    expect(formatRelativeTime(1_600_000_000, now)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(formatRelativeTime(zhT, 1_600_000_000, now)).toMatch(/^\d{4}-\d{2}-\d{2}$/);
   });
 
   it('returns an empty string for missing timestamps', () => {
-    expect(formatRelativeTime(0, now)).toBe('');
+    expect(formatRelativeTime(zhT, 0, now)).toBe('');
   });
 });
 
@@ -129,19 +130,19 @@ describe('status letters', () => {
     expect(statusLetter('renamed')).toBe('R');
     expect(statusLetter('untracked')).toBe('U');
     expect(statusLetter('conflicted')).toBe('!');
-    expect(statusLabel('renamed')).toBe('重命名');
-    expect(statusLabel('conflicted')).toBe('冲突');
+    expect(statusLabel(zhT, 'renamed')).toBe('重命名');
+    expect(statusLabel(zhT, 'conflicted')).toBe('冲突');
   });
 });
 
 describe('identityText', () => {
   it('renders name <email> when both are set', () => {
-    expect(identityText({ name: '张三', email: 'zhang@example.com' })).toBe('张三 <zhang@example.com>');
+    expect(identityText(zhT, { name: '张三', email: 'zhang@example.com' })).toBe('张三 <zhang@example.com>');
   });
 
   it('degrades gracefully when a field is missing', () => {
-    expect(identityText({ name: '张三' })).toBe('张三');
-    expect(identityText({ email: 'zhang@example.com' })).toBe('zhang@example.com');
-    expect(identityText({})).toBe('未配置');
+    expect(identityText(zhT, { name: '张三' })).toBe('张三');
+    expect(identityText(zhT, { email: 'zhang@example.com' })).toBe('zhang@example.com');
+    expect(identityText(zhT, {})).toBe('未配置');
   });
 });

@@ -53,4 +53,32 @@ describe('GrantRegistry', () => {
 
     await expect(registry.assert(grant.id, temporaryRoot, 'read')).rejects.toThrow('授权不存在');
   });
+
+  // 为什么测这个：Dock 拖放与对话框选择共用 grantForPath，签发的 write grant 必须既能写也能读，
+  // 否则渲染层拿到拖放 grant 后的只读操作会被 assert 拒绝。
+  it('grantForPath 为文件签发可写可读授权', async () => {
+    temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'editor-grant-'));
+    const filePath = path.join(temporaryRoot, 'file.txt');
+    await writeFile(filePath, 'data');
+    const registry = new GrantRegistry();
+
+    const { uri, grantId } = registry.grantForPath(filePath, 'file');
+    expect(uri).toBe(filePath);
+    expect(grantId).toEqual(expect.any(String));
+    await expect(registry.assert(grantId, uri, 'write')).resolves.toMatchObject({ mode: 'write', kind: 'file' });
+    await expect(registry.assert(grantId, uri, 'read')).resolves.toMatchObject({ mode: 'write', kind: 'file' });
+  });
+
+  // 为什么测这个：目录拖放走同一入口，assert 的越界校验以目录为根，读/写都要放行。
+  it('grantForPath 为目录签发可写可读授权', async () => {
+    temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'editor-grant-'));
+    await mkdir(path.join(temporaryRoot, 'nested'));
+    const registry = new GrantRegistry();
+
+    const { uri, grantId } = registry.grantForPath(temporaryRoot, 'directory');
+    expect(uri).toBe(temporaryRoot);
+    expect(grantId).toEqual(expect.any(String));
+    await expect(registry.assert(grantId, uri, 'write')).resolves.toMatchObject({ mode: 'write', kind: 'directory' });
+    await expect(registry.assert(grantId, uri, 'read')).resolves.toMatchObject({ mode: 'write', kind: 'directory' });
+  });
 });

@@ -11,7 +11,7 @@ export interface ActivityItem {
   active: boolean;
   // 数字徽标（源代码管理用它显示未提交文件数）；0 或 undefined 不渲染。
   badge?: number;
-  // 传入被点的按钮：设置入口要靠它的位置把弹出面板锚在按钮旁边。
+  // 传入被点的按钮：需要把弹出面板锚在按钮旁边的入口可用它取位置。
   onSelect: (element: HTMLButtonElement) => void;
 }
 

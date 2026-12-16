@@ -67,17 +67,19 @@ export function IconSettings({ size }: IconProps): JSX.Element {
   );
 }
 
-export function IconExtensions({ size }: IconProps): JSX.Element {
+// 通用设置：三条带滑块的横轨，与系统设置类入口的视觉语义一致。
+export function IconSliders({ size = 15 }: IconProps): JSX.Element {
   return (
     <Svg size={size}>
-      <rect x="2" y="2" width="5" height="5" rx="1" />
-      <rect x="9" y="2" width="5" height="5" rx="1" />
-      <rect x="2" y="9" width="5" height="5" rx="1" />
-      <path d="M9 10.5h2v-2h2v2h2v2h-2v2h-2v-2H9z" />
+      <line x1="2" y1="4" x2="14" y2="4" />
+      <line x1="2" y1="8" x2="14" y2="8" />
+      <line x1="2" y1="12" x2="14" y2="12" />
+      <circle cx="6" cy="4" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="10.5" cy="8" r="1.6" fill="currentColor" stroke="none" />
+      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
     </Svg>
   );
 }
-
 
 // 只是去掉其中一条线。以前这两个位置用文字字形（+ 与 ⌄），
 // 不同字形的基线/字形高度不一致，排在同一行会上下错位；
@@ -195,6 +197,143 @@ export function IconTrash({ size = 20, strokeWidth = 1.5 }: IconProps): JSX.Elem
       <path d="M4.6 4.3l.75 9.2h5.3l.75-9.2" />
       <path d="M6.7 6.4v5.1" />
       <path d="M9.3 6.4v5.1" />
+    </Svg>
+  );
+}
+
+/* ---------- 设置页：分类导航图标 ---------- */
+
+// 模型：六边形晶格剖面。用立体剖面而不是「芯片」方框，
+// 是因为侧栏里 IconFiles / IconTerminal 已经是方框造型，再加方框会读不出区别。
+export function IconModel({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M8 1.6l5.3 3.1v6.6L8 14.4 2.7 11.3V4.8z" />
+      <path d="M2.7 4.8L8 7.9l5.3-3.1" />
+      <path d="M8 7.9v6.5" />
+    </Svg>
+  );
+}
+
+// 智能体：机器人头部（与模型晶格区分开），天线朝上。
+export function IconAgent({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <rect x="3" y="5.6" width="10" height="7.6" rx="2.4" />
+      <path d="M8 5.6V3.4" />
+      <circle cx="8" cy="2.4" r="1" fill="currentColor" stroke="none" />
+      <circle cx="6.1" cy="9.2" r="0.95" fill="currentColor" stroke="none" />
+      <circle cx="9.9" cy="9.2" r="0.95" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+// 通用：两条滑块横轨（原有造型，作为「偏好」的默认语义）。
+export function IconMobile({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <rect x="4.4" y="1.6" width="7.2" height="12.8" rx="1.8" />
+      <path d="M6.9 12.4h2.2" />
+    </Svg>
+  );
+}
+
+// 终端之外的「运行环境」：窗口 + 提示符已在 IconTerminal 用过，
+// 这里改用「立方体 + 端口」，语义是环境/容器而不是命令行。
+export function IconRuntime({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <rect x="1.8" y="2.4" width="12.4" height="11.2" rx="1.9" />
+      <path d="M1.8 5.6h12.4" />
+      <path d="M5.2 8.4l1.7 1.6-1.7 1.6" />
+      <path d="M8.6 11.6h2.6" />
+    </Svg>
+  );
+}
+
+// 权限审批：盾牌 + 对勾。
+export function IconShield({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M8 1.6l5 1.9v4.1c0 3.2-2.1 5.7-5 6.8-2.9-1.1-5-3.6-5-6.8V3.5z" />
+      <path d="M5.9 7.9l1.5 1.5 2.8-3" />
+    </Svg>
+  );
+}
+
+/* ---------- 设置页：模型表格与对话框 ---------- */
+
+// 星标：设为默认模型。实心变体用于「已是默认」，两者共用同一路径以保证切换时不跳动。
+const STAR_PATH = 'M8 1.9l1.85 3.9 4.15.6-3 3 .7 4.2L8 11.6l-3.7 2 .7-4.2-3-3 4.15-.6z';
+
+export function IconStar({ size = 15, filled = false }: IconProps & { filled?: boolean }): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d={STAR_PATH} fill={filled ? 'currentColor' : 'none'} />
+    </Svg>
+  );
+}
+
+// 三点「更多」：实心圆点，不用描边，小尺寸下不会糊成一条。
+export function IconMore({ size = 15 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <circle cx="3.4" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="8" cy="8" r="1.15" fill="currentColor" stroke="none" />
+      <circle cx="12.6" cy="8" r="1.15" fill="currentColor" stroke="none" />
+    </Svg>
+  );
+}
+
+// 服务商字形：只画极简几何标识，不使用各家注册图形，避免商标问题。
+export function IconVendor({ id, size = 14 }: IconProps & { id: string }): JSX.Element {
+  switch (id) {
+    case 'trae':
+      // 内置：四角星（「预置」语义），与不可删除的定位一致。
+      return (
+        <Svg size={size}>
+          <path d="M8 1.5c.5 3.6 2.4 5.5 6 6-3.6.5-5.5 2.4-6 6-.5-3.6-2.4-5.5-6-6 3.6-.5 5.5-2.4 6-6z" fill="currentColor" stroke="none" />
+        </Svg>
+      );
+    case 'openai':
+      // 交织的六向线条，抽象成「多路汇聚」。
+      return (
+        <Svg size={size}>
+          <path d="M8 1.8v12.4M2.6 4.9l10.8 6.2M13.4 4.9L2.6 11.1" />
+        </Svg>
+      );
+    case 'anthropic':
+      return (
+        <Svg size={size}>
+          <path d="M8 2.2l4.6 11.6M8 2.2L3.4 13.8M5.3 9.9h5.4" />
+        </Svg>
+      );
+    case 'deepseek':
+      // 双层水波：与「深度」语义呼应，也和 OpenAI 的直线区分开。
+      return (
+        <Svg size={size}>
+          <path d="M1.8 6.2c1.5 0 1.5-1.4 3.1-1.4s1.5 1.4 3.1 1.4 1.5-1.4 3.1-1.4 1.4 1.4 3.1 1.4" />
+          <path d="M1.8 10.4c1.5 0 1.5-1.4 3.1-1.4s1.5 1.4 3.1 1.4 1.5-1.4 3.1-1.4 1.4 1.4 3.1 1.4" />
+        </Svg>
+      );
+    default:
+      // 自定义端点：尖括号包裹，表示「自己填的东西」。
+      return (
+        <Svg size={size}>
+          <path d="M5.6 4.8L2.4 8l3.2 3.2" />
+          <path d="M10.4 4.8L13.6 8l-3.2 3.2" />
+        </Svg>
+      );
+  }
+}
+
+// 眼睛 / 划掉的眼睛：API Key 输入框的显隐切换。
+export function IconEye({ size = 14, off = false }: IconProps & { off?: boolean }): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M1.5 8S3.9 3.6 8 3.6 14.5 8 14.5 8 12.1 12.4 8 12.4 1.5 8 1.5 8z" />
+      <circle cx="8" cy="8" r="2" />
+      {off && <path d="M2.4 2.4l11.2 11.2" />}
     </Svg>
   );
 }

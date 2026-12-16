@@ -1,16 +1,18 @@
 import type { SearchMatch, SearchOutcome } from '../../shared/protocol';
+import type { Translate } from '../i18n/translate';
 
-export function describeOutcome(outcome: SearchOutcome): string {
+/** 汇总搜索结果文案；t 由面板传入，保证结果摘要跟随当前语言。 */
+export function describeOutcome(outcome: SearchOutcome, t: Translate): string {
   const matchCount = outcome.files.reduce((sum, file) => sum + file.matches.length, 0);
-  let text = `${outcome.files.length} 个文件中有 ${matchCount} 个结果`;
+  let text = t('search.summary', { files: outcome.files.length, matches: matchCount });
 
-  if (outcome.truncated) text += '；结果已截断（已达上限）';
-  if (outcome.cancelled) text += '；已取消';
+  if (outcome.truncated) text += t('search.summaryTruncated');
+  if (outcome.cancelled) text += t('search.summaryCancelled');
 
   const { binary, tooLarge, unreadable } = outcome.skipped;
   const skipped = binary + tooLarge + unreadable;
   if (skipped > 0) {
-    text += `；已跳过 ${skipped} 个文件（二进制 ${binary} / 超限 ${tooLarge} / 不可读 ${unreadable}）`;
+    text += t('search.summarySkipped', { skipped, binary, tooLarge, unreadable });
   }
 
   return text;

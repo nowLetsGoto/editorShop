@@ -1,9 +1,11 @@
 import type { OpenResult } from '../../shared/document';
 import { DocumentController } from './document-controller';
+import type { Translate } from '../i18n/translate';
 export class DocumentRegistry {
   private readonly docs = new Map<string, DocumentController>();
 
-  open(result: OpenResult): DocumentController {
+  /** 接收调用方的 t：控制器持有的错误文案要能随界面语言切换。 */
+  open(result: OpenResult, t: Translate): DocumentController {
     const existing = this.docs.get(result.uri);
     if (existing) return existing;
     const document = new DocumentController(
@@ -12,7 +14,8 @@ export class DocumentRegistry {
       result.text,
       result.meta,
       result.disk,
-      result.mode
+      result.mode,
+      t
     );
     this.docs.set(result.uri, document);
     return document;
@@ -26,9 +29,9 @@ export class DocumentRegistry {
     return [...this.docs.values()];
   }
 
-  migrateIdentity(document: DocumentController, nextUri: string): void {
+  migrateIdentity(document: DocumentController, nextUri: string, t: Translate): void {
     const existing = this.docs.get(nextUri);
-    if (existing && existing !== document) throw new Error('目标文件已在另一个标签中打开');
+    if (existing && existing !== document) throw new Error(t('document.duplicateTab'));
     this.docs.delete(document.uri);
     this.docs.set(nextUri, document);
   }

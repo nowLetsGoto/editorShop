@@ -92,24 +92,17 @@ body {
   );
 }
 
-/* 断点红点：Monaco 把 glyphMarginClassName 挂在 glyph margin 的单元格上（宽约 20px、
-   高等于行高），所以这里用 flex 居中画一个圆点，而不是去猜具体像素位置。 */
-.debug-breakpoint {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
+/* 亮色主题适配：根元素带 data-theme 标记实际生效的主题（见 preFix/theme/use-theme.ts）。
+   下面几处颜色写死在全局 CSS 里（Monaco 自建 DOM / 原生滚动条无法走 StyleX），
+   深色默认值保持不变，只在亮色主题下覆盖为浅底上可读的颜色。 */
+[data-theme='light'] .monaco-editor .blame-inline {
+  color: #6e6e6e;
 }
 
-.debug-breakpoint::before {
-  content: '';
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background-color: #e51400;
+[data-theme='light'] *::-webkit-scrollbar-thumb {
+  background-color: #c1c1c1;
 }
 
-/* 当前执行行：整行淡黄底色，与深色主题协调，同时不盖住语法着色。 */
-.debug-execution-line {
-  background: rgba(255, 214, 102, 0.16);
+[data-theme='light'] *::-webkit-scrollbar-thumb:hover {
+  background-color: #a6a6a6;
 }

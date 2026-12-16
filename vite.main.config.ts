@@ -12,8 +12,7 @@ export default defineConfig({
     lib: {
       entry: {
         main: resolve(root, 'loadFix/main.ts'),
-        preload: resolve(root, 'loadFix/preload.ts'),
-        host: resolve(root, 'loadFix/extensions/host.ts')
+        preload: resolve(root, 'loadFix/preload.ts')
       },
       formats: ['cjs'],
       fileName: (_format, entryName) => `${entryName}.cjs`

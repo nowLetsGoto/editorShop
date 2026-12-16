@@ -1,10 +1,19 @@
+import type { Translate } from '../i18n/translate';
+
 export type ExternalChangeDecision =
   | { kind: 'ignore' }
   | { kind: 'reload' }
   | { kind: 'notify'; message: string };
 
-export const DELETED_NOTICE = '磁盘文件已被删除或移动；编辑器中的内容仍然保留。';
-const DIRTY_NOTICE = '磁盘文件已变化。当前未保存内容已保留；保存时将检查冲突。';
+/** 文件被删除时的提示：接收 t 才能跟随当前语言，不能冻结在模块加载时。 */
+export function deletedNotice(t: Translate): string {
+  return t('notice.fileDeletedOnDisk');
+}
+
+/** 有未保存内容时的提示：同样按调用方语言即时翻译。 */
+function dirtyNotice(t: Translate): string {
+  return t('notice.fileChangedOnDisk');
+}
 
 /**
  * fs.watch 只是线索，不是结论：macOS 上连读取文件都可能触发一次事件，
@@ -18,7 +27,7 @@ export function decideExternalChange(input: {
   dirty: boolean;
   knownText: string;
   currentText: string;
-}): ExternalChangeDecision {
+}, t: Translate): ExternalChangeDecision {
   if (input.currentText === input.knownText) return { kind: 'ignore' };
-  return input.dirty ? { kind: 'notify', message: DIRTY_NOTICE } : { kind: 'reload' };
+  return input.dirty ? { kind: 'notify', message: dirtyNotice(t) } : { kind: 'reload' };
 }

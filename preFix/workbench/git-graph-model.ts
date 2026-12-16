@@ -1,4 +1,5 @@
 import type { GitGraphNode } from '../../shared/protocol';
+import type { Translate } from '../i18n/translate';
 import { formatRelativeTime } from './git-panel-model';
 
 /** 悬停详情的结构化内容：组件只负责排版，字段含义在这里定义清楚。 */
@@ -39,20 +40,24 @@ function formatDateTime(time: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-export function commitTooltip(node: GitGraphNode, now = Date.now()): CommitTooltip {
+/**
+ * 构造悬停详情：提交信息/作者是 Git 数据原样保留，只有缺失时的占位与时间文案走字典。
+ * t 显式传入，因为这个模块是纯函数集合，不能调用 useT。
+ */
+export function commitTooltip(t: Translate, node: GitGraphNode, now = Date.now()): CommitTooltip {
   return {
     merge: node.parents.length > 1 ? parseMergeSubject(node.subject) : undefined,
-    message: node.subject || '(无提交信息)',
-    author: node.author || '未知作者',
-    date: node.time > 0 ? formatDateTime(node.time) : '未知时间',
-    relative: node.time > 0 ? formatRelativeTime(node.time, now) : '',
+    message: node.subject || t('git.noCommitMessage'),
+    author: node.author || t('gitGraph.unknownAuthor'),
+    date: node.time > 0 ? formatDateTime(node.time) : t('gitGraph.unknownTime'),
+    relative: node.time > 0 ? formatRelativeTime(t, node.time, now) : '',
     hash: node.hash,
     refs: node.refs,
     parents: node.parents.map((parent) => parent.slice(0, 7))
   };
 }
 
-/** 复制按钮的反馈文案：明确告诉用户复制到剪贴板的是完整 id。 */
-export function copyFeedback(node: GitGraphNode): string {
-  return `已复制完整提交 id ${node.hash}`;
+/** 复制按钮的反馈文案：明确告诉用户复制到剪贴板的是完整 id；t 由组件显式传入。 */
+export function copyFeedback(t: Translate, node: GitGraphNode): string {
+  return t('gitGraph.copiedFullId', { hash: node.hash });
 }

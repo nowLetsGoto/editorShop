@@ -9,8 +9,10 @@ import {
 import * as stylex from '@stylexjs/stylex';
 import type { GitCommitFile, GitGraphNode } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
+import { useT } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/translate';
 import { styles } from '../styles/workbench.stylex';
-import { commitTooltip, copyFeedback, type CommitTooltip } from './git-graph-model';
+import { commitTooltip, type CommitTooltip } from './git-graph-model';
 import { graphColumnX, graphLinePath, GRAPH_COLUMN_WIDTH, layoutGraph } from './git-graph-layout';
 import { fileName, statusLabel } from './git-panel-model';
 import { FileTypeIcon } from './FileTypeIcon';
@@ -38,6 +40,7 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
   refreshKey: number;
   onOpenCommitFile: (hash: string, path: string) => void;
 }): JSX.Element | null {
+  const t = useT();
   const [nodes, setNodes] = useState<GitGraphNode[]>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(false);
@@ -75,7 +78,8 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
       .catch((reason: unknown) => {
         if (!current) return;
         setNodes(undefined);
-        setError(reason instanceof Error ? reason.message : '无法读取提交记录');
+        // Error.message 是主进程动态数据；只有本地兜底文案需要翻译。
+        setError(reason instanceof Error ? reason.message : t('gitGraph.logFailed'));
       })
       .finally(() => {
         if (current) setLoading(false);
@@ -83,7 +87,7 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
     return () => {
       current = false;
     };
-  }, [root?.uri, root?.grantId, refreshKey]);
+  }, [root?.uri, root?.grantId, refreshKey, t]);
 
   const layout = useMemo(() => layoutGraph(nodes ?? []), [nodes]);
   const graphWidth = layout.columns * GRAPH_COLUMN_WIDTH + GRAPH_PADDING * 2;
@@ -115,9 +119,9 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
       })
       .catch((reason: unknown) => {
         if (request !== filesRequest.current) return;
-        setFilesError(reason instanceof Error ? reason.message : '无法读取该提交的文件');
+        setFilesError(reason instanceof Error ? reason.message : t('gitGraph.commitFilesFailed'));
       });
-  }, [expanded, root]);
+  }, [expanded, root, t]);
 
   // 悬停详情：延迟出现、离开延迟消失，鼠标能移进面板里选中复制。
   const showTip = (node: GitGraphNode, anchor: HTMLElement): void => {
@@ -164,27 +168,28 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
           }}
         >
           <span aria-hidden="true" {...stylex.props(styles.gitChevron, !open && styles.gitChevronCollapsed)}>▾</span>
-          <span {...stylex.props(styles.gitSectionLabel)}>提交记录</span>
+          <span {...stylex.props(styles.gitSectionLabel)}>{t('gitGraph.title')}</span>
         </button>
         <span {...stylex.props(styles.gitSectionCount)}>{nodes?.length ?? 0}</span>
       </div>
 
       {open && (
         <>
-          {loading && <p {...stylex.props(styles.sidebarHint)}>正在读取提交记录…</p>}
+          {loading && <p {...stylex.props(styles.sidebarHint)}>{t('gitGraph.loading')}</p>}
           {error && <p {...stylex.props(styles.sidebarHint)}>{error}</p>}
           {!loading && !error && nodes?.length === 0 && (
-            <p {...stylex.props(styles.sidebarHint)}>还没有任何提交。</p>
+            <p {...stylex.props(styles.sidebarHint)}>{t('gitGraph.empty')}</p>
           )}
           <div
             {...stylex.props(styles.gitGraphScroll)}
             style={{ height: `${height}px` }}
             role="tree"
-            aria-label="提交记录"
+            aria-label={t('gitGraph.title')}
           >
             {layout.rows.map((row) => (
               <GraphRow
                 key={row.node.hash}
+                t={t}
                 row={row}
                 graphWidth={graphWidth}
                 busy={busy}
@@ -203,7 +208,7 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
           <div
             role="separator"
             aria-orientation="horizontal"
-            aria-label="调整提交记录高度"
+            aria-label={t('gitGraph.resize')}
             aria-valuenow={height}
             aria-valuemin={MIN_GRAPH_HEIGHT}
             aria-valuemax={MAX_GRAPH_HEIGHT}
@@ -231,7 +236,7 @@ export function GitGraphPanel({ root, busy, refreshKey, onOpenCommitFile }: {
           onMouseEnter={keepTip}
           onMouseLeave={hideTip}
         >
-          <CommitTooltipView data={commitTooltip(tip.node)} />
+          <CommitTooltipView t={t} data={commitTooltip(t, tip.node)} />
         </div>
       )}
     </div>
@@ -287,7 +292,9 @@ function useResize(height: number, setHeight: (value: number) => void) {
 
 // 一行提交 = 左侧连线图 + 右侧信息。展开的文件列表挂在行内，
 // 不另开面板：看一眼这个提交动了什么，就在原地看。
-function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, onToggle, onCopy, onHover, onLeave, onOpenFile }: {
+function GraphRow({ t, row, graphWidth, busy, expanded, copied, files, filesError, onToggle, onCopy, onHover, onLeave, onOpenFile }: {
+  /** 文案翻译器逐层传入：子组件保持纯展示，不各自绑定 Context。 */
+  t: Translate;
   row: { node: GitGraphNode; column: number; lines: { from: number; to: number; fromTop?: boolean }[] };
   graphWidth: number;
   busy: boolean;
@@ -332,7 +339,7 @@ function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, 
           {...stylex.props(styles.gitGraphButton)}
           onClick={onToggle}
         >
-          <span {...stylex.props(styles.gitGraphSubject)}>{node.subject || '(无提交信息)'}</span>
+          <span {...stylex.props(styles.gitGraphSubject)}>{node.subject || t('git.noCommitMessage')}</span>
           <span {...stylex.props(styles.gitGraphMeta)}>{node.shortHash}</span>
         </button>
         {node.refs.length > 0 && (
@@ -340,12 +347,12 @@ function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, 
         )}
         <button
           type="button"
-          aria-label={`复制提交 id ${node.hash}`}
+          aria-label={t('gitGraph.copyCommitId', { hash: node.hash })}
           disabled={busy}
           {...stylex.props(styles.gitGraphCopy)}
           onClick={onCopy}
         >
-          {copied ? '已复制' : '复制 id'}
+          {copied ? t('common.copied') : t('gitGraph.copyId')}
         </button>
       </div>
 
@@ -354,8 +361,8 @@ function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, 
         <div style={{ marginInlineStart: `${graphWidth + 2}px` }}>
           <div {...stylex.props(styles.gitGraphFiles)}>
             {filesError && <p {...stylex.props(styles.gitGraphHint)}>{filesError}</p>}
-            {!filesError && !files && <p {...stylex.props(styles.gitGraphHint)}>正在读取文件…</p>}
-            {files?.length === 0 && <p {...stylex.props(styles.gitGraphHint)}>这个提交没有文件改动。</p>}
+            {!filesError && !files && <p {...stylex.props(styles.gitGraphHint)}>{t('gitGraph.readingFiles')}</p>}
+            {files?.length === 0 && <p {...stylex.props(styles.gitGraphHint)}>{t('gitGraph.noFileChanges')}</p>}
             {files?.map((file) => (
               <button
                 key={file.path}
@@ -367,7 +374,7 @@ function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, 
                 <span {...stylex.props(styles.gitFileText)}>
                   <span {...stylex.props(styles.gitFileName)}>{fileName(file.path)}</span>
                 </span>
-                <span {...stylex.props(styles.gitGraphFileKind)}>{statusLabel(file.kind)}</span>
+                <span {...stylex.props(styles.gitGraphFileKind)}>{statusLabel(t, file.kind)}</span>
               </button>
             ))}
           </div>
@@ -378,20 +385,21 @@ function GraphRow({ row, graphWidth, busy, expanded, copied, files, filesError, 
 }
 
 // 详情面板：字段一行一条，提交 id 单独一行，方便整段选中复制。
-function CommitTooltipView({ data }: { data: CommitTooltip }): JSX.Element {
+function CommitTooltipView({ t, data }: { t: Translate; data: CommitTooltip }): JSX.Element {
   return (
     <div {...stylex.props(styles.gitGraphTipBody)}>
       {data.merge && (
         <div {...stylex.props(styles.gitGraphTipMerge)}>
-          合并分支：{data.merge.from}{data.merge.to ? ` → ${data.merge.to}` : ''}
+          {t('gitGraph.merge', { from: data.merge.from })}
+          {data.merge.to ? t('gitGraph.mergeArrow', { to: data.merge.to }) : ''}
         </div>
       )}
       <div {...stylex.props(styles.gitGraphTipMessage)}>{data.message}</div>
       <dl {...stylex.props(styles.gitGraphTipList)}>
-        <dt>作者</dt><dd>{data.author}</dd>
-        <dt>日期</dt><dd>{data.date}{data.relative ? `（${data.relative}）` : ''}</dd>
-        {data.refs.length > 0 && <><dt>分支</dt><dd>{data.refs.join(' · ')}</dd></>}
-        {data.parents.length > 1 && <><dt>父提交</dt><dd>{data.parents.join(' · ')}</dd></>}
+        <dt>{t('gitGraph.author')}</dt><dd>{data.author}</dd>
+        <dt>{t('gitGraph.date')}</dt><dd>{data.date}{data.relative ? t('gitGraph.relative', { relative: data.relative }) : ''}</dd>
+        {data.refs.length > 0 && <><dt>{t('gitGraph.branch')}</dt><dd>{data.refs.join(' · ')}</dd></>}
+        {data.parents.length > 1 && <><dt>{t('gitGraph.parents')}</dt><dd>{data.parents.join(' · ')}</dd></>}
       </dl>
       <div {...stylex.props(styles.gitGraphTipHash)}>{data.hash}</div>
     </div>

@@ -4,20 +4,6 @@ import type {
   CopyEntryPathRequest,
   DirectoryPage,
   EntryRef,
-  ExtensionInstallRequest,
-  ExtensionSearchRequest,
-  ExtensionSearchResult,
-  ExtensionHostEvent,
-  ExtensionCodeLens,
-  ActiveEditorState,
-  ExtensionLanguageRequest,
-  ExtensionLanguageResult,
-  ExtensionRuntimeState,
-  ExtensionSettingsSection,
-  ExtensionSettingUpdateRequest,
-  ExtensionTreeNode,
-  DeclarativeBundle,
-  InstalledExtensionDto,
   ExternalChange,
   FolderSelection,
   GitBlameLine,
@@ -42,6 +28,7 @@ import type {
   GitStatus,
   GitWriteGrantRequest,
   GitWriteGrantResult,
+  OpenDroppedPayload,
   OpenSelection,
   Preferences,
   RenameEntryRequest,
@@ -50,11 +37,6 @@ import type {
   SearchRequest,
   TerminalCreateRequest,
   TerminalCreateResult,
-  DebugEventDto,
-  DocumentChangeNotice,
-  DocumentSaveNotice,
-  ExtensionTerminalEvent,
-  ExtensionTextEdit,
   TerminalExitEvent,
   TerminalResizeRequest,
   TerminalWriteRequest,
@@ -82,38 +64,6 @@ export interface RendererEditorAPI {
   writePreferences(preferences: Preferences): Promise<void>;
   readClipboardText(): Promise<ClipboardText>;
   writeClipboardText(payload: ClipboardText): Promise<void>;
-  searchExtensions(payload: ExtensionSearchRequest): Promise<ExtensionSearchResult>;
-  listInstalledExtensions(): Promise<InstalledExtensionDto[]>;
-  /** 修复旧格式安装（缺源码目录的历史扩展），返回被重装的 id。 */
-  repairExtensions(): Promise<string[]>;
-  readExtensionIcon(url: string): Promise<{ dataUrl?: string }>;
-  listExtensionBundles(): Promise<DeclarativeBundle[]>;
-  installExtension(payload: ExtensionInstallRequest): Promise<InstalledExtensionDto>;
-  uninstallExtension(id: string): Promise<void>;
-  activateExtension(payload: { id: string; workspaceRoot?: string }): Promise<ExtensionRuntimeState>;
-  listExtensionSettings(): Promise<ExtensionSettingsSection[]>;
-  updateExtensionSetting(payload: ExtensionSettingUpdateRequest): Promise<{ values: Record<string, unknown> }>;
-  listExtensionRuntime(): Promise<ExtensionRuntimeState[]>;
-  runExtensionCommand(command: string): Promise<{ messages: string[] }>;
-  readExtensionTree(viewId: string, handle: number[]): Promise<ExtensionTreeNode[]>;
-  requestLanguage(payload: ExtensionLanguageRequest): Promise<ExtensionLanguageResult>;
-  requestCodeLens(payload: { languageId: string; uri: string; text: string }): Promise<ExtensionCodeLens[]>;
-  formatDocument(payload: {
-    languageId: string;
-    uri: string;
-    text: string;
-    tabSize: number;
-    insertSpaces: boolean;
-  }): Promise<ExtensionTextEdit[]>;
-  setActiveEditor(state: ActiveEditorState | null): Promise<void>;
-  postWebviewMessage(panelId: string, message: unknown): Promise<{ ok: boolean }>;
-  disposeWebview(panelId: string): Promise<{ ok: boolean }>;
-  respondExtensionRequest(requestId: string, result: unknown): Promise<{ ok: boolean }>;
-  updateEditorSelection(uri: string, line: number, column: number): Promise<{ ok: boolean }>;
-  notifyDocumentChanged(notice: DocumentChangeNotice): Promise<{ ok: boolean }>;
-  notifyWillSave(notice: DocumentSaveNotice): Promise<{ ok: boolean }>;
-  notifyDocumentSaved(notice: DocumentSaveNotice): Promise<{ ok: boolean }>;
-  onExtensionEvent(listener: (event: ExtensionHostEvent) => void): () => void;
   gitStatus(payload: GitRootRequest): Promise<GitStatus>;
   gitDiff(payload: GitDiffRequest): Promise<GitDiffResult>;
   gitFileDiff(payload: GitFileDiffRequest): Promise<GitFileDiff>;
@@ -134,12 +84,10 @@ export interface RendererEditorAPI {
   resizeTerminal(payload: TerminalResizeRequest): Promise<void>;
   disposeTerminal(id: string): Promise<void>;
   onTerminalData(id: string, listener: (chunk: string) => void): () => void;
-  onDebugEvent(listener: (event: DebugEventDto) => void): () => void;
-  debugRequest(payload: { sessionId: string; command: string; arguments?: Record<string, unknown> }): Promise<unknown>;
-  debugStop(payload: { sessionId: string }): Promise<{ ok: boolean }>;
-  onExtensionTerminal(listener: (event: ExtensionTerminalEvent) => void): () => void;
   onTerminalExit(id: string, listener: (event: TerminalExitEvent) => void): () => void;
   onExternal(documentId: string, listener: (value: ExternalChange) => void): () => void;
+  onOpenDropped(listener: (payload: OpenDroppedPayload) => void): () => void;
+  notifyReady(): void;
 }
 
 declare global {

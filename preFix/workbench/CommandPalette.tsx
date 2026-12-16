@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
-import { filterCommands, formatKeybinding, type CommandEntry } from '../extensions/commands';
+import { filterCommands, formatKeybinding, type CommandEntry } from '../core/command-list';
 import { styles } from '../styles/workbench.stylex';
 import { useT } from '../i18n/I18nProvider';
 
-// 命令面板只负责「列出、筛选、选中、触发」；执行与激活由上层决定，
-// 这样面板不依赖扩展运行时，也不会在未激活时假装能跑。
+// 命令面板只负责「列出、筛选、选中、触发」；执行由上层决定，
+// 这样面板只依赖一份纯命令清单，不碰任何运行时状态。
 export function CommandPalette({ open, commands, onRun, onClose }: {
   open: boolean;
   commands: CommandEntry[];
@@ -83,7 +83,6 @@ export function CommandPalette({ open, commands, onRun, onClose }: {
                 <span>
                   {entry.title}
                   <span {...stylex.props(styles.commandPaletteHint)}>{` ${entry.command}`}</span>
-                  {!entry.active && <span {...stylex.props(styles.commandPaletteHint)}>{t('commandPalette.inactive')}</span>}
                 </span>
                 {entry.keybinding && <span {...stylex.props(styles.commandPaletteHint)}>{formatKeybinding(entry.keybinding)}</span>}
               </button>

@@ -1,4 +1,5 @@
 import type { DiskStamp, DocumentId, DocumentSummary, TextEdit, WriteMeta } from '../../shared/document';
+import { zhT, type Translate } from '../i18n/translate';
 
 export class DocumentController {
   private text: string;
@@ -17,7 +18,9 @@ export class DocumentController {
     text: string,
     public meta: WriteMeta,
     private disk: DiskStamp,
-    private readonly mode: 'editable' | 'protected-readonly' = 'editable'
+    private readonly mode: 'editable' | 'protected-readonly' = 'editable',
+    // 适配层与既有测试不在本次改造范围，故保留 zhT 默认；App 构造时显式传入当前语言。
+    private readonly t: Translate = zhT
   ) {
     this.text = text;
     this.savedText = text;
@@ -83,9 +86,9 @@ export class DocumentController {
   }
 
   applyEdits(edits: TextEdit[], baseRevision = this.revision): number {
-    if (this.readOnly) throw new Error('混合换行文档需先明确转换');
-    if (baseRevision !== this.revision) throw new Error('文档版本已变化');
-    validateEdits(edits, this.text);
+    if (this.readOnly) throw new Error(this.t('document.mixedEol'));
+    if (baseRevision !== this.revision) throw new Error(this.t('document.versionChanged'));
+    validateEdits(edits, this.text, this.t);
 
     for (const edit of [...edits].sort((left, right) => right.startUtf16 - left.startUtf16)) {
       this.text = this.text.slice(0, edit.startUtf16) + edit.text + this.text.slice(edit.endUtf16);
@@ -120,7 +123,7 @@ export class DocumentController {
     capturedMeta = this.meta,
     savedUri = this.uri
   ): void {
-    if (capturedRevision > this.revision) throw new Error('保存确认的版本尚未进入文档');
+    if (capturedRevision > this.revision) throw new Error(this.t('document.saveRevision'));
     this.savedText = capturedText;
     this.savedMeta = { ...capturedMeta };
     this.disk = { ...disk };
@@ -159,7 +162,7 @@ export class DocumentController {
   }
 }
 
-function validateEdits(edits: TextEdit[], text: string): void {
+function validateEdits(edits: TextEdit[], text: string, t: Translate): void {
   const ascending = [...edits].sort((left, right) => left.startUtf16 - right.startUtf16);
   let previousEnd = -1;
   for (const edit of ascending) {
@@ -167,7 +170,7 @@ function validateEdits(edits: TextEdit[], text: string): void {
         edit.startUtf16 < 0 || edit.endUtf16 < edit.startUtf16 || edit.endUtf16 > text.length ||
         edit.startUtf16 < previousEnd || splitsSurrogatePair(text, edit.startUtf16) ||
         splitsSurrogatePair(text, edit.endUtf16)) {
-      throw new Error('编辑范围无效或重叠');
+      throw new Error(t('document.invalidRange'));
     }
     previousEnd = edit.endUtf16;
   }

@@ -1,5 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 
+// 设计令牌：默认值对应 dark 主题，与 preFix/styles/themes.stylex.ts 的 THEME_PALETTES.dark
+// 保持一致，仅在没有挂载主题类时兜底；运行时由根元素上的 StyleX 主题类覆盖颜色变量。
 export const tokens = stylex.defineVars({
   background: '#1e1e1e',
   panel: '#252526',

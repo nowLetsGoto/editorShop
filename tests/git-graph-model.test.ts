@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { zhT } from '../preFix/i18n/translate';
 import type { GitGraphNode } from '../shared/protocol';
 import { commitTooltip, copyFeedback, parseMergeSubject } from '../preFix/workbench/git-graph-model';
 
@@ -37,7 +38,7 @@ describe('parseMergeSubject', () => {
 
 describe('commitTooltip', () => {
   it('给出提交信息、作者、绝对与相对时间、完整 id', () => {
-    const tip = commitTooltip(node(), NOW);
+    const tip = commitTooltip(zhT, node(), NOW);
 
     expect(tip.message).toBe('feat: 支持回退');
     expect(tip.author).toBe('李四');
@@ -51,7 +52,7 @@ describe('commitTooltip', () => {
   });
 
   it('合并提交明确写出从哪个分支合到哪个分支', () => {
-    const tip = commitTooltip(node({
+    const tip = commitTooltip(zhT, node({
       subject: "Merge branch 'feature/chen-approv-button-hidden-merge' into 'beta/0922-hotfix'",
       parents: ['a'.repeat(40), 'b'.repeat(40)]
     }), NOW);
@@ -61,7 +62,7 @@ describe('commitTooltip', () => {
   });
 
   it('缺提交信息与时间时给出占位，不显示空白', () => {
-    const tip = commitTooltip(node({ subject: '', author: '', time: 0 }), NOW);
+    const tip = commitTooltip(zhT, node({ subject: '', author: '', time: 0 }), NOW);
 
     expect(tip.message).toBe('(无提交信息)');
     expect(tip.author).toBe('未知作者');
@@ -72,6 +73,6 @@ describe('commitTooltip', () => {
 
 describe('copyFeedback', () => {
   it('明确告诉用户复制的是完整 id', () => {
-    expect(copyFeedback(node())).toContain('c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d');
+    expect(copyFeedback(zhT, node())).toContain('c78d3a7f1e2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d');
   });
 });

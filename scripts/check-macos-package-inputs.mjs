@@ -38,7 +38,23 @@ if (!rendererFiles.some((file) => /monaco-adapter-[^/]+\.js$/.test(file))) {
 
 const iconStat = await stat(path.join(projectRoot, 'build/icon.icns'));
 if (iconStat.size < 1024) throw new Error('macOS ICNS图标为空或格式异常');
-console.log(`macOS打包输入就绪（${relativeAssets.length}个入口资源引用，包含Monaco worker与延迟chunk）`);
+
+// 本脚本只守「打包输入」：在源码侧确认 UTI 声明存在，避免打包完才发现 Dock 不接受拖放。
+// Info.plist 最终产物的校验由 verify-macos-release.mjs 负责（它跑在打包后，此处不改）。
+const builderConfig = await readFile(path.join(projectRoot, 'electron-builder.yml'), 'utf8');
+const requiredUtiDeclarations = [
+  'CFBundleDocumentTypes',
+  'public.folder',
+  'public.data',
+  'Viewer',
+  'Alternate'
+];
+for (const declaration of requiredUtiDeclarations) {
+  if (!builderConfig.includes(declaration)) {
+    throw new Error(`electron-builder.yml 缺少 Dock 拖放的 UTI 声明：需要 ${requiredUtiDeclarations.join(' / ')}（缺失 ${declaration}）`);
+  }
+}
+console.log(`macOS打包输入就绪（${relativeAssets.length}个入口资源引用，包含Monaco worker与延迟chunk，Dock拖放UTI声明已校验）`);
 
 async function listFiles(directory, prefix = '') {
   const result = [];

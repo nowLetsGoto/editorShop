@@ -1,5 +1,6 @@
 import type { DirectoryEntry } from '../../shared/protocol';
 import * as stylex from '@stylexjs/stylex';
+import { useT } from '../i18n/I18nProvider';
 import { styles } from '../styles/workbench.stylex';
 import type { TreeRow } from './file-tree-rows';
 
@@ -10,11 +11,12 @@ export function FileTree({ rows, onToggle, onOpen, onContextMenu, cutUri }: {
   onContextMenu: (entry: DirectoryEntry, position: { x: number; y: number }) => void;
   cutUri?: string;
 }): JSX.Element {
+  const t = useT();
   const rowStyle = stylex.props(styles.treeButton);
   const cutStyle = stylex.props(styles.treeRowCut);
 
   return (
-    <ul {...stylex.props(styles.tree)} aria-label="文件树">
+    <ul {...stylex.props(styles.tree)} aria-label={t('explorer.fileTree')}>
       {rows.map(({ entry, depth, expanded }) => (
         <li key={entry.uri}>
           <button

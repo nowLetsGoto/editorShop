@@ -17,6 +17,21 @@ mac:
   icon: build/icon.icns
   identity: null
   hardenedRuntime: false
+  # Dock 拖放依赖 Launch Services 知道我们接受哪些条目；不声明时系统根本不会发出 open-file。
+  # public.folder=文件夹、public.data=任意普通文件；不加 public.item，避免扩大到别名/包。
+  # Viewer=只读打开；Alternate=不抢系统默认打开方式（会出现在「打开方式」列表，这是让 Dock 接受拖放的必要代价）。
+  extendInfo:
+    CFBundleDocumentTypes:
+      - CFBundleTypeName: Folder
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.folder
+      - CFBundleTypeName: File
+        CFBundleTypeRole: Viewer
+        LSHandlerRank: Alternate
+        LSItemContentTypes:
+          - public.data
 dmg:
   sign: false
   contents:

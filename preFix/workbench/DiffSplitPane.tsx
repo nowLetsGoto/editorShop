@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
+import { useT } from '../i18n/I18nProvider';
 import {
   availablePaneWidth,
   clampLeftWidth,
@@ -23,6 +24,7 @@ export function DiffSplitPane({ left, right }: {
   left: React.ReactNode;
   right: React.ReactNode;
 }): JSX.Element {
+  const t = useT();
   const rootRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<PointerDrag | undefined>(undefined);
   const [containerWidth, setContainerWidth] = useState(0);
@@ -111,11 +113,11 @@ export function DiffSplitPane({ left, right }: {
       <div
         role="separator"
         aria-orientation="vertical"
-        aria-label="调整左右编辑器宽度"
+        aria-label={t('diff.splitResize')}
         aria-valuemin={ariaMin}
         aria-valuemax={ariaMax}
         aria-valuenow={Math.min(Math.max(ariaNow, ariaMin), ariaMax)}
-        aria-valuetext={`左侧约 ${ariaRatio}%`}
+        aria-valuetext={t('diff.leftRatio', { ratio: ariaRatio })}
         tabIndex={0}
         {...stylex.props(styles.diffDivider)}
         onPointerDown={handlePointerDown}

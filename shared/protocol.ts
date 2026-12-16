@@ -55,9 +55,66 @@ export interface SearchRequest {
 
 // 编辑器偏好：跨进程传输，故定义在 shared 层；主进程负责持久化，renderer 只读改写。
 export type TabSize = 2 | 4 | 8;
-export type ThemeId = 'default';
+// 内置主题：暗色 / 深蓝 / 亮色 / 跟随系统。旧版本存量的 'default' 在读取时归一为默认主题。
+export const THEME_IDS = ['dark', 'midnight', 'light', 'system'] as const;
+export type ThemeId = (typeof THEME_IDS)[number];
+/** 实际生效的主题：'system' 解析后只会落到具体主题，不会把 system 传给配色表。 */
+export type ResolvedThemeId = Exclude<ThemeId, 'system'>;
+export const DEFAULT_THEME: ThemeId = 'dark';
+/** 白名单判定：拒绝非法值与非字符串。 */
+export function isThemeId(value: unknown): value is ThemeId {
+  return typeof value === 'string' && (THEME_IDS as readonly string[]).includes(value);
+}
+/** 读取旧偏好时把未知值（包括旧版的 'default'）归一为默认主题，避免旧配置污染主题查找。 */
+export function resolveThemeId(value: unknown): ThemeId {
+  return isThemeId(value) ? value : DEFAULT_THEME;
+}
 /** 自动保存策略：失焦即存（默认），或完全手动。 */
 export type AutoSaveMode = 'onBlur' | 'off';
+
+/**
+ * 内置模型的服务商标识：由编辑器自身预置，用户不能删除。
+ * 值与设置页里按服务商分组的图标一一对应（preFix/workbench/model-catalog.ts）。
+ */
+export const BUILTIN_VENDORS = ['trae'] as const;
+export type BuiltinVendor = (typeof BUILTIN_VENDORS)[number];
+
+/**
+ * 自定义模型的服务商：接入前需要用户填写 API Key 与 Base URL。
+ * 只收兼容 OpenAI 协议的服务商 + 自定义端点，避免为一个协议写多套客户端。
+ */
+export const CUSTOM_PROVIDERS = ['openai', 'anthropic', 'deepseek', 'custom'] as const;
+export type CustomProviderId = (typeof CUSTOM_PROVIDERS)[number];
+export function isCustomProviderId(value: unknown): value is CustomProviderId {
+  return typeof value === 'string' && (CUSTOM_PROVIDERS as readonly string[]).includes(value);
+}
+
+/** 模型能力标签：设置页表格按它渲染能力列，搜索也按它匹配。 */
+export const MODEL_CAPABILITIES = ['chat', 'reasoning', 'code', 'fast', 'agent'] as const;
+export type ModelCapability = (typeof MODEL_CAPABILITIES)[number];
+export function isModelCapability(value: unknown): value is ModelCapability {
+  return typeof value === 'string' && (MODEL_CAPABILITIES as readonly string[]).includes(value);
+}
+
+/**
+ * 用户通过 API Key 接入的一条自定义模型配置。
+ * 只存渲染层需要的字段；密钥落盘由主进程负责，跨进程传输时同样是明文，
+ * 因为它本来就要被用来发起请求——不做假加密，避免给出错误的安全预期。
+ */
+export interface CustomModel {
+  /** 稳定 id：由渲染层生成（model-<时间戳>），用作默认模型的引用键。 */
+  id: string;
+  /** 展示名，同时是发给服务商的 model 参数。 */
+  name: string;
+  provider: CustomProviderId;
+  /** 兼容 OpenAI 协议的端点根地址，例如 https://api.openai.com/v1。 */
+  baseUrl: string;
+  apiKey: string;
+  capabilities: ModelCapability[];
+  /** 上下文窗口（tokens）：仅用于展示，不参与请求。 */
+  contextWindow?: number;
+}
+
 export interface Preferences {
   fontSize: number;
   wordWrap: boolean;
@@ -70,7 +127,20 @@ export interface Preferences {
   autoSave: AutoSaveMode;
   /** 界面显示语言；切换后即时生效，不重启、不弹 Toast。 */
   locale: LocaleId;
+  /**
+   * 用户接入的自定义模型；内置模型不进偏好（它们是随版本发布的静态清单）。
+   * 旧配置没有这个字段时回落到空数组，不需要迁移脚本。
+   */
+  customModels: CustomModel[];
+  /**
+   * 当前默认模型的 id：既可能是内置模型 id，也可能是 customModels 里的 id。
+   * 指向已删除的模型时由主进程读取阶段归一为默认内置模型，避免指向不存在的东西。
+   */
+  defaultModelId: string;
 }
+
+/** 默认模型：随版本发布的稳定版本，未设置过偏好的用户直接用它。 */
+export const DEFAULT_MODEL_ID = 'deepseek-v4.1-flash-1214';
 
 // 默认值放在 shared：主进程回退与 renderer 首帧都用同一份，避免两处各写一套而漂移。
 export const defaultPreferences: Preferences = {
@@ -78,10 +148,12 @@ export const defaultPreferences: Preferences = {
   wordWrap: false,
   lineNumbers: true,
   tabSize: 4,
-  theme: 'default',
+  theme: DEFAULT_THEME,
   gitBlameInline: true,
   autoSave: 'onBlur',
-  locale: DEFAULT_LOCALE
+  locale: DEFAULT_LOCALE,
+  customModels: [],
+  defaultModelId: DEFAULT_MODEL_ID
 };
 
 // 剪贴板文本：粘贴走主进程读取（Electron 下 renderer 的 navigator.clipboard 不可靠）。
@@ -101,13 +173,6 @@ export interface TerminalWriteRequest { id: string; data: string; }
 export interface TerminalResizeRequest { id: string; cols: number; rows: number; }
 export interface TerminalExitEvent { id: string; code: number; }
 
-/** 扩展创建的终端：create 时渲染层要加标签，show 时只切过去。 */
-export interface ExtensionTerminalEvent {
-  id: string;
-  name: string;
-  action: 'create' | 'show';
-}
-
 // 文件树条目操作契约：剪贴板指的是「文件条目本身」，不是路径文本。
 export type EntryPathMode = 'absolute' | 'relative';
 export type EntryTransferMode = 'copy' | 'move';
@@ -120,343 +185,6 @@ export interface TransferEntryRequest {
   grantId: string;
   mode: EntryTransferMode;
 }
-
-// 扩展市场：renderer 受 CSP 与生产期 HTTP 拦截限制，不能直连 open-vsx.org，
-// 查询统一由主进程发起，renderer 只拿裁剪后的摘要。
-export interface ExtensionSearchRequest {
-  query: string;
-  size: number;
-  offset: number;
-}
-export interface ExtensionSummaryDto {
-  id: string;
-  displayName: string;
-  publisher: string;
-  version: string;
-  description: string;
-  downloads: number;
-  rating: number;
-  iconUrl?: string;
-  downloadUrl?: string;
-}
-export interface ExtensionSearchResult {
-  items: ExtensionSummaryDto[];
-  totalSize: number;
-  offset: number;
-}
-
-// 扩展安装：只下载 VSIX 到 userData/extensions 并登记，不解包、不执行。
-export interface ExtensionInstallRequest {
-  id: string;
-  displayName: string;
-  publisher: string;
-  version: string;
-  description: string;
-  downloadUrl: string;
-}
-export interface InstalledExtensionDto {
-  id: string;
-  displayName: string;
-  publisher: string;
-  version: string;
-  description: string;
-  installedAt: number;
-  bytes: number;
-  sha256: string;
-}
-
-// 扩展的声明式资源：主进程解包后规范化，renderer 只负责映射到 Monaco。
-export interface DeclarativeTheme {
-  id: string;
-  label: string;
-  uiTheme: 'vs' | 'vs-dark' | 'hc-black';
-  json: string;
-}
-export interface DeclarativeSnippets {
-  language: string;
-  json: string;
-}
-export interface DeclarativeLanguage {
-  id: string;
-  extensions: string[];
-  configuration?: string;
-}
-export interface ExtensionCommandContribution {
-  command: string;
-  title: string;
-}
-
-export interface ExtensionConfigurationProperty {
-  /** 完整键，例如 `demo.enabled`。 */
-  key: string;
-  type: string;
-  default?: unknown;
-  description?: string;
-  /** 可选值列表：有值时界面渲染成下拉框，写入也必须在其中。 */
-  enum?: string[];
-}
-
-/**
- * 一个扩展在设置界面里的整段配置。
- * 值只回填用户真正写过的键，缺省项由界面用 default 兜底，
- * 这样「恢复默认」不需要额外存一个空值。
- */
-export interface ExtensionSettingsSection {
-  id: string;
-  displayName: string;
-  properties: ExtensionConfigurationProperty[];
-  /** 用户已保存的值；没有的键不回填，界面用 default 兜底。 */
-  values: Record<string, unknown>;
-}
-
-/** 用户修改单个配置项：value 只允许布尔 / 数字 / 字符串（本轮不支持数组与对象）。 */
-export interface ExtensionSettingUpdateRequest {
-  id: string;
-  key: string;
-  value: unknown;
-}
-
-export interface ExtensionMenuContribution {
-  /** 目前只处理命令面板与视图标题两处。 */
-  menu: 'commandPalette' | 'view/title' | 'editor/context' | 'explorer/context';
-  command: string;
-  when?: string;
-}
-
-export interface ExtensionKeybinding {
-  command: string;
-  /** 默认组合键，如 `ctrl+shift+p`。 */
-  key: string;
-  /** macOS 专用组合键；缺省时沿用 key。 */
-  mac?: string;
-}
-
-/** 活动栏里的视图容器（viewsContainers.activitybar）。 */
-export interface ExtensionViewContainer {
-  id: string;
-  title: string;
-}
-
-/** 容器里的一个视图（contributes.views）。 */
-export interface ExtensionView {
-  id: string;
-  containerId: string;
-  name: string;
-}
-
-/** 树节点：handle 是从根到该节点的索引路径，请求子节点时原样传回。 */
-export interface ExtensionTreeNode {
-  handle: number[];
-  label: string;
-  description?: string;
-  tooltip?: string;
-  collapsible: boolean;
-  command?: string;
-}
-
-/** 扩展提供的语言能力。position 用 1 基行/列，和 Monaco 一致。 */
-export type ExtensionLanguageFeature = 'completion' | 'hover' | 'definition';
-
-export interface ExtensionLanguageRequest {
-  kind: ExtensionLanguageFeature;
-  languageId: string;
-  uri: string;
-  text: string;
-  position: { line: number; column: number };
-}
-
-export interface ExtensionCompletionItem {
-  label: string;
-  kind?: number;
-  detail?: string;
-  documentation?: string;
-  insertText?: string;
-}
-
-export interface ExtensionHover {
-  contents: string;
-  range?: { startLine: number; startColumn: number; endLine: number; endColumn: number };
-}
-
-export interface ExtensionLocation {
-  uri: string;
-  line: number;
-  column: number;
-}
-
-/** 三种能力共用一个返回结构：只填对应字段，渲染层各取所需。 */
-export interface ExtensionLanguageResult {
-  completions: ExtensionCompletionItem[];
-  hover?: ExtensionHover;
-  definitions: ExtensionLocation[];
-}
-
-/** 诊断：行列都用 1 基，直接对应 Monaco 的 Marker。 */
-export interface ExtensionDiagnostic {
-  line: number;
-  column: number;
-  endLine: number;
-  endColumn: number;
-  message: string;
-  severity: 'error' | 'warning' | 'info' | 'hint';
-}
-
-export interface ExtensionCodeLens {
-  line: number;
-  column: number;
-  endLine: number;
-  endColumn: number;
-  command: string;
-  title: string;
-}
-
-/** 当前编辑器快照：扩展的 window.activeTextEditor 由它构造。 */
-export interface ActiveEditorState {
-  uri: string;
-  languageId: string;
-  text: string;
-  selection: { line: number; column: number };
-}
-
-export interface ExtensionDecorationOptions {
-  backgroundColor?: string;
-  color?: string;
-  border?: string;
-  borderColor?: string;
-  isWholeLine?: boolean;
-  overviewRulerColor?: string;
-  before?: { contentText: string; color?: string; margin?: string };
-  after?: { contentText: string; color?: string; margin?: string };
-}
-
-export interface ExtensionDecorationRange {
-  line: number;
-  column: number;
-  endLine: number;
-  endColumn: number;
-}
-
-/** 宿主向渲染层发起的交互请求：QuickPick / InputBox / 带按钮的消息框。 */
-export interface ExtensionQuickPickItem {
-  label: string;
-  description?: string;
-  detail?: string;
-}
-
-/** 扩展发起的文本编辑：1 基行列，newText 为替换内容。 */
-export interface ExtensionTextEdit {
-  line: number;
-  column: number;
-  endLine: number;
-  endColumn: number;
-  newText: string;
-}
-
-/** 调试会话事件：主进程转发给渲染层的调试控制台。 */
-export type DebugEventDto =
-  | { kind: 'started'; session: { id: string; type: string; name: string } }
-  | { kind: 'output'; sessionId: string; category: string; text: string }
-  /** threadId 由适配器给出时一并带上：渲染层据此直接取调用栈，省一次 threads 往返。 */
-  | { kind: 'stopped'; sessionId: string; reason: string; threadId?: number }
-  | { kind: 'continued'; sessionId: string }
-  | { kind: 'terminated'; sessionId: string };
-
-/** 用户输入同步：宿主据此触发 onDidChangeTextDocument（扩展自己的编辑不走这条）。 */
-export interface DocumentChangeNotice {
-  uri: string;
-  text: string;
-  changes: ExtensionTextEdit[];
-}
-
-/** 保存生命周期：willSave 可让扩展先改正文（格式化），didSave 只通知。 */
-export interface DocumentSaveNotice {
-  uri: string;
-  text: string;
-  /** 1=手动 2=延迟自动 3=失焦自动（对应 TextDocumentSaveReason）。 */
-  reason: 1 | 2 | 3;
-}
-
-export type ExtensionRequestPayload =
-  | { kind: 'quickPick'; items: ExtensionQuickPickItem[]; placeholder?: string }
-  | { kind: 'inputBox'; prompt?: string; placeholder?: string; value?: string; password?: boolean }
-  | { kind: 'message'; level: 'info' | 'warning' | 'error'; text: string; items: string[] }
-  // 编辑落到打开着的缓冲区：渲染层应用后把新全文回传，宿主据此更新文档快照。
-  | { kind: 'applyEdit'; uri: string; edits: ExtensionTextEdit[] };
-
-export interface DeclarativeBundle {
-  id: string;
-  themes: DeclarativeTheme[];
-  snippets: DeclarativeSnippets[];
-  languages: DeclarativeLanguage[];
-  /** 含 main/browser 入口的插件需要执行宿主。 */
-  executable: boolean;
-  /** 相对扩展根目录的入口文件；有值才可被宿主加载。 */
-  mainEntry?: string;
-  /** 激活事件；空数组按 onStartupFinished 处理（与 VS Code 1.74+ 的默认语义一致）。 */
-  activationEvents: string[];
-  /** 清单里声明的命令：扩展没激活也能先列出来。 */
-  commands: ExtensionCommandContribution[];
-  /** 清单里声明的快捷键。 */
-  keybindings: ExtensionKeybinding[];
-  /** 菜单贡献；命令面板可见性与视图标题按钮都由它推导。 */
-  menus: ExtensionMenuContribution[];
-  /** 活动栏视图容器。 */
-  viewContainers: ExtensionViewContainer[];
-  /** 容器里的视图；渲染层按 containerId 分组。 */
-  views: ExtensionView[];
-  /** 扩展声明的配置项；默认值也在这里。 */
-  configuration: ExtensionConfigurationProperty[];
-  /** extensionDependencies：必须先装、先激活的扩展。 */
-  dependencies: string[];
-  /** extensionPack：扩展包，语义上等同依赖，一起装。 */
-  extensionPack: string[];
-}
-
-// 运行状态与「是否安装」是两件事：装上了不等于跑得起来。
-export type ExtensionRuntimeStatus = 'inactive' | 'activating' | 'active' | 'failed';
-
-export interface ExtensionRuntimeState {
-  id: string;
-  status: ExtensionRuntimeStatus;
-  /** 激活后真正注册上的命令。 */
-  commands: string[];
-  error?: string;
-}
-
-/** 扩展写入状态栏的项；由宿主转发，渲染层只负责显示。 */
-export interface ExtensionStatusItem {
-  /** `${extensionId}:${itemId}`，用于更新与去重。 */
-  id: string;
-  extensionId: string;
-  text: string;
-  tooltip?: string;
-  command?: string;
-  alignment: 'left' | 'right';
-  priority: number;
-}
-
-/** 宿主 → 渲染层的事件：状态栏项、消息提示、树数据、诊断、装饰与 Webview。 */
-export type ExtensionHostEvent =
-  | { type: 'statusBar'; extensionId: string; items: ExtensionStatusItem[] }
-  | { type: 'message'; extensionId: string; level: 'info' | 'warning' | 'error'; text: string }
-  | { type: 'treeChanged'; viewId: string }
-  | { type: 'diagnostics'; extensionId: string; uri: string; items: ExtensionDiagnostic[] }
-  | {
-    type: 'decorations';
-    extensionId: string;
-    uri: string;
-    typeId: string;
-    options: ExtensionDecorationOptions;
-    ranges: ExtensionDecorationRange[];
-  }
-  | { type: 'webview'; action: 'create'; panelId: string; title: string }
-  | { type: 'webview'; action: 'html'; panelId: string; html: string }
-  | { type: 'webview'; action: 'message'; panelId: string; message: unknown }
-  | { type: 'webview'; action: 'dispose'; panelId: string }
-  | { type: 'webview'; action: 'reveal'; panelId: string }
-  // 动态主题：扩展在运行时改写了主题文件，渲染层重新 defineTheme 并立即应用。
-  | { type: 'theme'; extensionId: string; themes: DeclarativeTheme[] }
-  | { type: 'request'; requestId: string; extensionId: string; payload: ExtensionRequestPayload };
 
 // Git 集成：主进程调用本机 git CLI，renderer 只拿结构化结果。
 // 路径一律是「仓库相对路径」，用 / 分隔；绝对路径只在申请授权时出现。
@@ -574,3 +302,15 @@ export interface GitFileDiff {
 }
 export interface GitWriteGrantRequest { rootUri: string; grantId: string; }
 export interface GitWriteGrantResult { grantId: string | null; }
+
+/** 主进程把 OS 拖放的路径（含已签发授权）推给渲染层。 */
+export interface OpenDroppedPayload {
+  /** 拖放条目的绝对路径；渲染层据此 setRoot 并读取内容。 */
+  uri: string;
+  /** 主进程已 create 的 write grant id；渲染层无需再走一次 choose IPC。 */
+  grantId: string;
+  /** 条目实际类型：file 走 openDocument，directory 走目录树。 */
+  kind: 'file' | 'directory';
+  /** 同批被忽略的条目数：单根模型只开第一个，其余靠它提示用户。 */
+  ignoredCount: number;
+}

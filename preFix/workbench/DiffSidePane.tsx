@@ -10,6 +10,7 @@ import { styles } from '../styles/workbench.stylex';
 import type { BlameProvider } from './EditorPane';
 import type { DiffGap } from './diff-gap';
 import { attachScrollLink, type ScrollLink } from './scroll-sync';
+import { useT } from '../i18n/I18nProvider';
 
 export type DiffSide = 'original' | 'modified';
 
@@ -38,6 +39,10 @@ export function DiffSidePane({ uri, text, ranges, gaps, revealLine, revealNonce,
   /** 两侧共享的滚动链路：左右一起滚，改动点才看得清。 */
   scrollLink?: ScrollLink;
 }): JSX.Element {
+  const t = useT();
+  // Monaco 异步创建的失败提示用 ref 取当前语言，不把 t 塞进 effect 依赖重建编辑器。
+  const tRef = useRef(t);
+  tRef.current = t;
   const hostRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<monacoTypes.editor.IStandaloneCodeEditor | undefined>(undefined);
   const modelRef = useRef<monacoTypes.editor.ITextModel | undefined>(undefined);
@@ -127,7 +132,7 @@ export function DiffSidePane({ uri, text, ranges, gaps, revealLine, revealNonce,
         if (snapshot.revealLine !== undefined) editor.revealLineInCenter(snapshot.revealLine);
       })
       .catch(() => {
-        if (!disposed) host.textContent = '差异视图加载失败';
+        if (!disposed) host.textContent = tRef.current('diff.viewFailed');
       });
 
     return () => {
@@ -189,7 +194,7 @@ export function DiffSidePane({ uri, text, ranges, gaps, revealLine, revealNonce,
   }, [revealLine, revealNonce, text]);
 
   return (
-    <section {...stylex.props(styles.diffPane)} aria-label={`差异：${uri}`}>
+    <section {...stylex.props(styles.diffPane)} aria-label={t('diff.aria', { title: uri })}>
       {notice && <p {...stylex.props(styles.diffNotice)}>{notice}</p>}
       <div ref={hostRef} {...stylex.props(styles.diffBody)} />
     </section>

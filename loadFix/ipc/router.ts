@@ -2,21 +2,6 @@ import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
 import crypto from 'node:crypto';
 import {
   validateCopyEntryPathRequest,
-  validateExtensionIconRequest,
-  validateExtensionInstallRequest,
-  validateExtensionIdRequest,
-  validateExtensionSearchRequest,
-  validateExtensionActivateRequest,
-  validateExtensionTreeRequest,
-  validateLanguageRequest,
-  validateDocumentTextRequest,
-  validateActiveEditor,
-  validateWebviewMessage,
-  validateWebviewPanelRequest,
-  validateExtensionRequestResponse,
-  validateEditorSelection,
-  validateDocumentChange,
-  validateDocumentSave,
   validateEntryRef,
   validateClipboardWrite,
   validateGitBlameRequest,
@@ -41,8 +26,6 @@ import {
   validateTerminalCreateRequest,
   validateTerminalResizeRequest,
   validateTerminalWriteRequest,
-  validateDebugRequest,
-  validateDebugStopRequest,
   validateTransferEntryRequest
 } from './validators';
 import { FileService } from '../services/file-service';
@@ -74,17 +57,6 @@ import { dialogAdapter } from '../platform/dialog';
 import { pathAdapter } from '../platform/path';
 import { securityAdapter } from '../platform/security';
 import { GrantRegistry } from '../grants/grant-registry';
-import { searchExtensions } from '../extensions/registry-client';
-import { installExtensionWithDependencies, listBundles, listInstalled, repairInstalledExtensions, uninstallExtension } from '../extensions/installer';
-import { fetchInstallRequest } from '../extensions/registry-client';
-import { readExtensionIcon } from '../extensions/icon-proxy';
-import {
-  listExtensionSettings,
-  updateExtensionSetting
-} from '../extensions/extension-settings';
-import { activate, codeLens, disposeWebview, documentChanged, documentSaved, formatDocument, forgetRuntimeState, language, listRuntimeStates, readTree, respondRequest, runCommand, setActiveEditor, updateSelection, webviewMessage, willSave } from '../extensions/runtime';
-import type { DebugService } from '../debug/debug-service';
-import type { ExtensionSettingUpdateRequest } from '../../shared/protocol';
 
 interface WatchSubscription {
   ownerId: number;
@@ -106,8 +78,7 @@ export class IpcRouter {
     private readonly entries: EntryService,
     private readonly preferences: PreferencesService,
     private readonly terminals: TerminalService,
-    private readonly grants: GrantRegistry,
-    private readonly debug: DebugService
+    private readonly grants: GrantRegistry
   ) {}
 
   register(): void {
@@ -126,8 +97,8 @@ export class IpcRouter {
       if (initial !== undefined) validateString(initial);
       const uri = await dialogAdapter.chooseSaveTarget(typeof initial === 'string' ? initial : undefined);
       if (!uri) return null;
-      const grant = this.grants.create(uri, 'write', 'file');
-      return { uri, grantId: grant.id, expectedDisk: await this.files.stat(uri) };
+      const selection = this.grants.grantForPath(uri, 'file');
+      return { uri: selection.uri, grantId: selection.grantId, expectedDisk: await this.files.stat(uri) };
     });
 
     ipcMain.handle('editor.readDocument', async (event, payload: unknown) => {
@@ -345,152 +316,6 @@ export class IpcRouter {
       return { grantId: this.grants.create(payload.rootUri, 'write', 'directory').id };
     });
 
-    // 扩展市场搜索：只读公共 Open VSX，不下载、不执行扩展代码。
-    ipcMain.handle('editor.searchExtensions', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionSearchRequest(payload);
-      return searchExtensions(payload);
-    });
-
-    // 扩展安装/卸载：VSIX 只落在 userData/extensions，不解包也不执行。
-    ipcMain.handle('editor.listInstalledExtensions', async (event) => {
-      assertTrustedSender(event);
-      return listInstalled();
-    });
-    // 扩展宿主：只接受已安装且有 main 入口的扩展，路径由主进程按索引推导。
-    // 激活结果（active/failed + 命令列表）是运行态，和「已安装」分开上报。
-    ipcMain.handle('editor.activateExtension', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionActivateRequest(payload);
-      return activate(payload.id, payload.workspaceRoot);
-    });
-    ipcMain.handle('editor.listExtensionRuntime', async (event) => {
-      assertTrustedSender(event);
-      return listRuntimeStates();
-    });
-    ipcMain.handle('editor.runExtensionCommand', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateObject(payload);
-      validateString(payload.command, 200);
-      return runCommand(payload.command);
-    });
-    // 树数据按需拉取：渲染层只传视图 id 与索引路径，宿主再问扩展要子节点。
-    ipcMain.handle('editor.extensionTree', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionTreeRequest(payload);
-      return readTree(payload.viewId, payload.handle);
-    });
-    // 语言能力：补全/悬停/跳转都走同一条请求，宿主负责分发给匹配的 provider。
-    ipcMain.handle('editor.languageRequest', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateLanguageRequest(payload);
-      return language(payload);
-    });
-    ipcMain.handle('editor.codeLens', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDocumentTextRequest(payload);
-      return codeLens(payload);
-    });
-    // 格式化：宿主挑一个胜出的 provider，返回要应用的编辑。
-    ipcMain.handle('editor.formatDocument', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDocumentTextRequest(payload);
-      return formatDocument({
-        languageId: payload.languageId,
-        uri: payload.uri,
-        text: payload.text,
-        tabSize: payload.tabSize ?? 2,
-        insertSpaces: payload.insertSpaces !== false
-      });
-    });
-    // 渲染层把「当前编辑器」同步给宿主，扩展的 window.activeTextEditor 才有内容。
-    ipcMain.handle('editor.setActiveEditor', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateActiveEditor(payload);
-      return setActiveEditor(payload);
-    });
-    // 用户输入：去抖后带正文与增量过来，宿主据此触发 onDidChangeTextDocument。
-    ipcMain.handle('editor.documentChanged', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDocumentChange(payload);
-      return documentChanged(payload);
-    });
-    // 保存前：扩展可以在这里改正文（格式化 / ESLint fix），宿主等它改完再回。
-    ipcMain.handle('editor.willSaveDocument', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDocumentSave(payload);
-      return willSave(payload);
-    });
-    // 保存后：只通知，不改正文。
-    ipcMain.handle('editor.documentSaved', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDocumentSave(payload);
-      return documentSaved(payload);
-    });
-    // 光标移动只更新位置，不重发整篇文本。
-    ipcMain.handle('editor.updateEditorSelection', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateEditorSelection(payload);
-      return updateSelection(payload.uri, payload.line, payload.column);
-    });
-    // Webview 里的脚本发回扩展的消息：只转发给对应面板，不落盘、不留存。
-    ipcMain.handle('editor.webviewMessage', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateWebviewMessage(payload);
-      return webviewMessage(payload.panelId, payload.message);
-    });
-    ipcMain.handle('editor.disposeWebview', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateWebviewPanelRequest(payload);
-      return disposeWebview(payload.panelId);
-    });
-    // 用户对扩展交互请求的选择（选项下标 / 输入文本 / undefined=取消）。
-    ipcMain.handle('editor.respondExtensionRequest', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionRequestResponse(payload);
-      return respondRequest(payload.requestId, payload.result);
-    });
-    ipcMain.handle('editor.readExtensionIcon', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionIconRequest(payload);
-      return { dataUrl: await readExtensionIcon(payload.url) };
-    });
-    ipcMain.handle('editor.listExtensionBundles', async (event) => {
-      assertTrustedSender(event);
-      return listBundles();
-    });
-    ipcMain.handle('editor.installExtension', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionInstallRequest(payload);
-      // 依赖一并装：市场里找不到的依赖跳过，激活时再明确报缺。
-      return installExtensionWithDependencies(payload, fetchInstallRequest);
-    });
-    // 旧格式插件迁移：旧版编辑器装的包没有源码目录，启动时按市场重装一次。
-    ipcMain.handle('editor.repairExtensions', async (event) => {
-      assertTrustedSender(event);
-      return repairInstalledExtensions(fetchInstallRequest);
-    });
-    ipcMain.handle('editor.uninstallExtension', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionIdRequest(payload);
-      await uninstallExtension(payload.id);
-      // 卸载后运行态没有意义，清掉避免状态栏残留幽灵项。
-      forgetRuntimeState(payload.id);
-    });
-    // 扩展设置：清单声明的配置项 + 用户写过的值。只读，不改任何状态。
-    ipcMain.handle('editor.listExtensionSettings', async (event) => {
-      assertTrustedSender(event);
-      return listExtensionSettings();
-    });
-    // 改一项配置：键是否存在、值是否匹配声明类型都由 service 判定（那里才是唯一落盘点），
-    // 这里只收窄扩展 id，避免 router 与 service 各写一套同样的规则。
-    ipcMain.handle('editor.updateExtensionSetting', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateExtensionIdRequest(payload);
-      const request = payload as ExtensionSettingUpdateRequest;
-      return updateExtensionSetting(request.id, request.key, request.value);
-    });
-
     ipcMain.handle('editor.createTerminal', async (event, payload: unknown) => {
       assertTrustedSender(event);
       validateTerminalCreateRequest(payload);
@@ -536,20 +361,6 @@ export class IpcRouter {
       if (!this.hasTerminalAccess(event, id)) return;
       this.terminalOwners.delete(id);
       this.terminals.dispose(id);
-    });
-
-    // 调试：渲染层发的是白名单内的 DAP 请求，命令与参数都在 validators 里收窄。
-    ipcMain.handle('editor.debugRequest', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDebugRequest(payload);
-      return this.debug.request(payload.sessionId, payload.command, payload.arguments);
-    });
-
-    ipcMain.handle('editor.debugStop', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateDebugStopRequest(payload);
-      await this.debug.stop(payload.sessionId);
-      return { ok: true };
     });
 
     ipcMain.handle('editor.revealEntry', async (event, payload: unknown) => {
@@ -632,8 +443,7 @@ export class IpcRouter {
   private async choose(kind: 'file' | 'folder'): Promise<{ grantId: string; uri: string } | null> {
     const uri = kind === 'file' ? await dialogAdapter.chooseFile() : await dialogAdapter.chooseFolder();
     if (!uri) return null;
-    const grant = this.grants.create(uri, 'write', kind === 'file' ? 'file' : 'directory');
-    return { grantId: grant.id, uri };
+    return this.grants.grantForPath(uri, kind === 'file' ? 'file' : 'directory');
   }
 }
 

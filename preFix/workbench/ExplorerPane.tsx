@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DirectoryEntry } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
+import { useT } from '../i18n/I18nProvider';
+import { msg, raw, type Message } from '../i18n/translate';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { isSameOrInside, parentOf } from './entry-paths';
@@ -14,17 +16,18 @@ interface RenameState { uri: string; name: string; }
 interface ConfirmState { uri: string; name: string; }
 
 // 文件树的状态与副作用都收在这里：App 只负责打开文件、迁移/关闭文档等跨区域编排。
-export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, onEntryRemoved, canRemoveEntry, onNotice, extensionActions }: {
+export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, onEntryRemoved, canRemoveEntry, onSaveAs, onNotice }: {
   root: { uri: string; grantId: string } | undefined;
   onOpenFile: (entry: DirectoryEntry) => void;
   onOpenTerminal: (directoryUri: string) => void;
   onEntryMoved: (fromUri: string, toUri: string) => void;
   onEntryRemoved: (uri: string) => void;
-  canRemoveEntry: (uri: string) => string | undefined;
-  onNotice: (message: string) => void;
-  /** 扩展通过 menus.explorer/context 贡献的动作，按被点的条目求值。 */
-  extensionActions?: (entry: DirectoryEntry) => ContextMenuItem[];
+  /** 删除前的业务拦截；兼容已迁移到 Message 的调用方与仍在传纯文本的调用方。 */
+  canRemoveEntry: (uri: string) => Message | string | undefined;
+  onSaveAs: (entry: DirectoryEntry) => void;
+  onNotice: (message: Message) => void;
 }): JSX.Element {
+  const t = useT();
   const [entries, setEntries] = useState<DirectoryEntry[]>([]);
   const [expanded, setExpanded] = useState<Map<string, DirectoryEntry[]>>(() => new Map());
   const [menu, setMenu] = useState<MenuState>();
@@ -49,7 +52,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     void editorAPI.readDirectory({ uri: rootUri, grantId }).then((page) => {
       if (!cancelled) setEntries(page.entries);
     }).catch((error: unknown) => {
-      if (!cancelled) onNotice(errorMessage(error, '读取目录失败'));
+      if (!cancelled) onNotice(errorMessage(error, msg('explorer.readDirFailed')));
     });
     return () => { cancelled = true; };
   }, [rootUri, grantId, onNotice]);
@@ -64,7 +67,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
         setExpanded((current) => (current.has(parentUri) ? new Map(current).set(parentUri, page.entries) : current));
       }
     } catch (error) {
-      onNotice(errorMessage(error, '刷新目录失败'));
+      onNotice(errorMessage(error, msg('explorer.refreshDirFailed')));
     }
   };
 
@@ -82,7 +85,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
       const page = await editorAPI.readDirectory({ uri: entry.uri, grantId: root.grantId });
       setExpanded((current) => new Map(current).set(entry.uri, page.entries));
     } catch (error) {
-      onNotice(errorMessage(error, '读取目录失败'));
+      onNotice(errorMessage(error, msg('explorer.readDirFailed')));
     }
   };
 
@@ -91,7 +94,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     try {
       await editorAPI.revealEntry({ uri: entry.uri, grantId: root.grantId });
     } catch (error) {
-      onNotice(errorMessage(error, '无法在 Finder 中显示'));
+      onNotice(errorMessage(error, msg('explorer.revealInFinderFailed')));
     }
   };
 
@@ -104,7 +107,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     try {
       await editorAPI.copyEntryPath({ uri: entry.uri, grantId: root.grantId, rootUri: root.uri, mode });
     } catch (error) {
-      onNotice(errorMessage(error, '复制路径失败'));
+      onNotice(errorMessage(error, msg('explorer.copyPathFailed')));
     }
   };
 
@@ -122,7 +125,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
       await refreshDirectory(targetDirectoryUri);
       if (clipboard.mode === 'move') setClipboard(undefined);
     } catch (error) {
-      onNotice(errorMessage(error, '粘贴失败'));
+      onNotice(errorMessage(error, msg('explorer.pasteFailed')));
     }
   };
 
@@ -142,14 +145,15 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
       await refreshDirectory(parentOf(target.uri));
       onEntryMoved(target.uri, result.uri);
     } catch (error) {
-      onNotice(errorMessage(error, '重命名失败'));
+      onNotice(errorMessage(error, msg('explorer.renameFailed')));
     }
   };
 
   const requestDelete = (entry: DirectoryEntry): void => {
     const reason = canRemoveEntry(entry.uri);
     if (reason) {
-      onNotice(reason);
+      // 拦截原因可能是普通文本（旧调用方）或消息描述符，统一成 Message 再交给 Toast。
+      onNotice(typeof reason === 'string' ? raw(reason) : reason);
       return;
     }
     setConfirming({ uri: entry.uri, name: entry.name });
@@ -171,29 +175,26 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
       await refreshDirectory(parentOf(target.uri));
       onEntryRemoved(target.uri);
     } catch (error) {
-      onNotice(errorMessage(error, '删除失败'));
+      onNotice(errorMessage(error, msg('explorer.deleteFailed')));
     }
   };
 
-  // 扩展动作统一放最后，并用分隔线与内置文件操作分开。
-  const extensionMenuItems = (entry: DirectoryEntry): ContextMenuItem[] => {
-    const actions = extensionActions?.(entry) ?? [];
-    return actions.length > 0 ? [{ id: 'separator-extensions', separator: true }, ...actions] : [];
-  };
-
   const menuItems: ContextMenuItem[] = menu ? [
-    { id: 'reveal', label: '在 Finder 中显示', onSelect: () => void reveal(menu.entry) },
-    { id: 'terminal', label: '在集成终端中打开', onSelect: () => openTerminal(menu.entry) },
-    { id: 'cut', label: '剪切', onSelect: () => setClipboard({ mode: 'move', uri: menu.entry.uri }) },
-    { id: 'copy', label: '复制', onSelect: () => setClipboard({ mode: 'copy', uri: menu.entry.uri }) },
+    { id: 'reveal', label: t('common.revealInFinder'), onSelect: () => void reveal(menu.entry) },
+    { id: 'terminal', label: t('menu.inIntegratedTerminal'), onSelect: () => openTerminal(menu.entry) },
+    { id: 'cut', label: t('common.cut'), onSelect: () => setClipboard({ mode: 'move', uri: menu.entry.uri }) },
+    { id: 'copy', label: t('common.copy'), onSelect: () => setClipboard({ mode: 'copy', uri: menu.entry.uri }) },
     ...(clipboard
-      ? [{ id: 'paste', label: '粘贴', onSelect: () => void paste(menu.entry) }]
+      ? [{ id: 'paste', label: t('common.paste'), onSelect: () => void paste(menu.entry) }]
       : []),
-    { id: 'copyPath', label: '复制路径', onSelect: () => void copyPath(menu.entry, 'absolute') },
-    { id: 'copyRelativePath', label: '复制相对路径', onSelect: () => void copyPath(menu.entry, 'relative') },
-    { id: 'rename', label: '重命名', onSelect: () => setRenaming({ uri: menu.entry.uri, name: menu.entry.name }) },
-    { id: 'delete', label: '删除', onSelect: () => requestDelete(menu.entry) },
-    ...extensionMenuItems(menu.entry)
+    { id: 'copyPath', label: t('common.copyPath'), onSelect: () => void copyPath(menu.entry, 'absolute') },
+    { id: 'copyRelativePath', label: t('common.copyRelativePath'), onSelect: () => void copyPath(menu.entry, 'relative') },
+    // 另存为只对文件有意义；目录没有可保存的文档内容，因此不出现在目录的右键菜单里。
+    ...(menu.entry.type === 'file'
+      ? [{ id: 'saveAs', label: t('toolbar.saveAs'), onSelect: () => onSaveAs(menu.entry) }]
+      : []),
+    { id: 'rename', label: t('common.rename'), onSelect: () => setRenaming({ uri: menu.entry.uri, name: menu.entry.name }) },
+    { id: 'delete', label: t('common.delete'), onSelect: () => requestDelete(menu.entry) }
   ] : [];
 
   return (
@@ -219,9 +220,9 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
 
       <ConfirmDialog
         open={confirming !== undefined}
-        title="删除文件"
-        message={`确定把「${confirming?.name ?? ''}」移到废纸篓吗？`}
-        confirmLabel="移到废纸篓"
+        title={t('menu.deleteFile')}
+        message={t('explorer.deleteConfirm', { name: confirming?.name ?? '' })}
+        confirmLabel={t('menu.moveToTrash')}
         onConfirm={() => void submitDelete()}
         onCancel={() => setConfirming(undefined)}
       />
@@ -229,6 +230,10 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   );
 }
 
-function errorMessage(error: unknown, fallback: string): string {
-  return error instanceof Error ? error.message : fallback;
+/**
+ * 把主进程抛来的异常转成可重译的消息描述符：Error.message 是动态数据，用 raw 原样呈现；
+ * 只有本地兜底文案需要走字典，因此 fallback 参数是 Message 而不是已翻译的字符串。
+ */
+function errorMessage(error: unknown, fallback: Message): Message {
+  return error instanceof Error ? raw(error.message) : fallback;
 }

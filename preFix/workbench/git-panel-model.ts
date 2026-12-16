@@ -1,4 +1,5 @@
 import type { GitChange, GitChangeKind, GitStatus } from '../../shared/protocol';
+import { tCount, type Translate } from '../i18n/translate';
 
 // 面板只做展示分组，不碰 git 语义；这些纯函数便于单测。
 // 只有两组：已进入索引的「暂存的更改」与尚未进入索引的「更改」。
@@ -53,15 +54,16 @@ export function absolutePath(rootUri: string, path: string): string {
   return `${rootUri.replace(/[\\/]+$/, '')}/${path.replace(/^[\\/]+/, '')}`;
 }
 
-export function statusLabel(kind: GitChangeKind): string {
+/** 变更类型的短标签；t 由调用方显式传入，纯模块不依赖 React Context。 */
+export function statusLabel(t: Translate, kind: GitChangeKind): string {
   switch (kind) {
-    case 'modified': return '修改';
-    case 'added': return '新增';
-    case 'deleted': return '删除';
-    case 'renamed': return '重命名';
-    case 'untracked': return '未跟踪';
-    case 'conflicted': return '冲突';
-    default: return '变更';
+    case 'modified': return t('git.changeKindModified');
+    case 'added': return t('git.changeKindAdded');
+    case 'deleted': return t('git.changeKindDeleted');
+    case 'renamed': return t('git.changeKindRenamed');
+    case 'untracked': return t('git.changeKindUntracked');
+    case 'conflicted': return t('git.changeKindConflicted');
+    default: return t('git.changeKindDefault');
   }
 }
 
@@ -81,25 +83,31 @@ const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 
-export function formatRelativeTime(time: number, now = Date.now()): string {
+/**
+ * 相对时间：一个月内说「几分钟/小时/天前」，更久则退回绝对日期。
+ * 传 t 是为了让这个纯函数也能产出界面文案；单复数统一交给 tCount。
+ */
+export function formatRelativeTime(t: Translate, time: number, now = Date.now()): string {
   if (!time) return '';
   const diff = Math.max(0, now - time * 1000);
-  if (diff < MINUTE) return '刚刚';
-  if (diff < HOUR) return `${Math.floor(diff / MINUTE)} 分钟前`;
-  if (diff < DAY) return `${Math.floor(diff / HOUR)} 小时前`;
-  if (diff < 30 * DAY) return `${Math.floor(diff / DAY)} 天前`;
+  if (diff < MINUTE) return t('git.timeJustNow');
+  if (diff < HOUR) return tCount(t, 'git.minutesAgo', Math.floor(diff / MINUTE));
+  if (diff < DAY) return tCount(t, 'git.hoursAgo', Math.floor(diff / HOUR));
+  if (diff < 30 * DAY) return tCount(t, 'git.daysAgo', Math.floor(diff / DAY));
   const date = new Date(time * 1000);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
-// 未配置身份时给用户可直接照抄的命令：在集成终端里执行即可写进全局 ~/.gitconfig。
-export const GIT_IDENTITY_COMMANDS = [
-  'git config --global user.name "你的名字"',
-  'git config --global user.email "you@example.com"'
-] as const;
+/**
+ * 未配置身份时给用户照抄的两条 git config：名字示例要随显示语言变化，
+ * 因此由冻结常量改为显式接收 t 的工厂，避免模块加载时就固定成中文。
+ */
+export function gitIdentityCommands(t: Translate): readonly [string, string] {
+  return [t('git.identityCommandName'), t('git.identityCommandEmail')];
+}
 
-// 面板顶部常驻显示的一行身份描述。
-export function identityText(identity: { name?: string; email?: string }): string {
+/** 面板顶部常驻的一行身份描述；缺字段时的兜底文案也走字典，故接收 t。 */
+export function identityText(t: Translate, identity: { name?: string; email?: string }): string {
   if (identity.name && identity.email) return `${identity.name} <${identity.email}>`;
-  return identity.name ?? identity.email ?? '未配置';
+  return identity.name ?? identity.email ?? t('git.identityNotConfigured');
 }

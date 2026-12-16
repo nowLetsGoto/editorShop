@@ -14,12 +14,19 @@ export function ConfirmDialog({ open, title, message, confirmLabel, onConfirm, o
 }): JSX.Element {
   const t = useT();
   return (
-    <AccessibleDialog open={open} title={title} onOpenChange={(next) => { if (!next) onCancel(); }}>
-      <p>{message}</p>
-      <div {...stylex.props(styles.dialogActions)}>
-        <button type="button" {...stylex.props(styles.button)} onClick={onCancel}>{t('common.cancel')}</button>
-        <button type="button" {...stylex.props(styles.button)} onClick={onConfirm}>{confirmLabel}</button>
-      </div>
+    <AccessibleDialog
+      open={open}
+      title={title}
+      onOpenChange={(next) => { if (!next) onCancel(); }}
+      // 用 footer 承载动作区：走默认尾部会再渲染一个「关闭」，与这里的取消/确认重复。
+      footer={(
+        <div {...stylex.props(styles.dialogActions)}>
+          <button type="button" {...stylex.props(styles.button)} onClick={onCancel}>{t('common.cancel')}</button>
+          <button type="button" {...stylex.props(styles.button)} onClick={onConfirm}>{confirmLabel}</button>
+        </div>
+      )}
+    >
+      <p {...stylex.props(styles.dialogMessage)}>{message}</p>
     </AccessibleDialog>
   );
 }

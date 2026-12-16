@@ -58,6 +58,20 @@ const collectButtons = (node: React.ReactNode, found: ButtonElement[] = []): But
   return found;
 };
 
+/**
+ * 组件内部用 useT()，必须在 React dispatcher 存在时调用。
+ * 在真实 SSR 渲染中取回元素树，再用 collectButtons 检查 button/onClick（不依赖 jsdom）。
+ */
+const renderRulerTree = (props: React.ComponentProps<typeof DiffOverviewRuler>): React.ReactNode => {
+  let tree: React.ReactNode = null;
+  const Capture = (): null => {
+    tree = DiffOverviewRuler(props);
+    return null;
+  };
+  renderToStaticMarkup(<Capture />);
+  return tree;
+};
+
 describe('DiffOverviewRuler', () => {
   const twoHunks = [hunk([3, 6], [3, 6]), hunk([8, 9], [10, 12])];
 
@@ -115,7 +129,7 @@ describe('DiffOverviewRuler', () => {
   });
 
   it('块的位置与高度落在轨道内，且高度为正', () => {
-    const tree = DiffOverviewRuler({
+    const tree = renderRulerTree({
       hunks: twoHunks,
       originalLines: 10,
       modifiedLines: 12,
@@ -141,7 +155,7 @@ describe('DiffOverviewRuler', () => {
 
   it('红绿两条车道点同一处改动，给出的跳转目标完全一致', () => {
     const jumps: OverviewJump[] = [];
-    const tree = DiffOverviewRuler({
+    const tree = renderRulerTree({
       hunks: twoHunks,
       originalLines: 10,
       modifiedLines: 12,
@@ -165,7 +179,7 @@ describe('DiffOverviewRuler', () => {
 
   it('对侧 start 为 0 时跳转目标钳到第 1 行', () => {
     const jumps: OverviewJump[] = [];
-    const tree = DiffOverviewRuler({
+    const tree = renderRulerTree({
       hunks: [hunk([1, 4], [0, 0])],
       originalLines: 10,
       modifiedLines: 0,

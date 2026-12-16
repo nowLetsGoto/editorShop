@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { zhT } from '../preFix/i18n/translate';
 import { canHighlight, describeOutcome } from '../preFix/workbench/search-panel-model';
 import { createLineMatcher } from '../loadFix/services/search-matcher';
 import type { SearchMatch, SearchOutcome } from '../shared/protocol';
@@ -23,33 +24,33 @@ const match = (overrides: Partial<SearchMatch> = {}): SearchMatch => ({
 
 describe('describeOutcome', () => {
   it('无结果时只报计数', () => {
-    expect(describeOutcome(outcome())).toBe('0 个文件中有 0 个结果');
+    expect(describeOutcome(outcome(), zhT)).toBe('0 个文件中有 0 个结果');
   });
 
   it('有结果时汇总文件数与命中数', () => {
     const result = outcome({ files: [{ uri: '/a.txt', matches: [match(), match({ column: 8 })] }] });
 
-    expect(describeOutcome(result)).toBe('1 个文件中有 2 个结果');
+    expect(describeOutcome(result, zhT)).toBe('1 个文件中有 2 个结果');
   });
 
   it('截断时明确提示', () => {
-    expect(describeOutcome(outcome({ truncated: true }))).toBe('0 个文件中有 0 个结果；结果已截断（已达上限）');
+    expect(describeOutcome(outcome({ truncated: true }), zhT)).toBe('0 个文件中有 0 个结果；结果已截断（已达上限）');
   });
 
   it('取消时明确提示', () => {
-    expect(describeOutcome(outcome({ cancelled: true }))).toBe('0 个文件中有 0 个结果；已取消');
+    expect(describeOutcome(outcome({ cancelled: true }), zhT)).toBe('0 个文件中有 0 个结果；已取消');
   });
 
   it('跳过项非零时分类列出', () => {
     const result = outcome({ skipped: { binary: 1, tooLarge: 1, unreadable: 1 } });
 
-    expect(describeOutcome(result)).toBe('0 个文件中有 0 个结果；已跳过 3 个文件（二进制 1 / 超限 1 / 不可读 1）');
+    expect(describeOutcome(result, zhT)).toBe('0 个文件中有 0 个结果；已跳过 3 个文件（二进制 1 / 超限 1 / 不可读 1）');
   });
 
   it('多种后缀按截断、取消、跳过的顺序拼接', () => {
     const result = outcome({ truncated: true, cancelled: true, skipped: { binary: 2, tooLarge: 0, unreadable: 0 } });
 
-    expect(describeOutcome(result)).toBe(
+    expect(describeOutcome(result, zhT)).toBe(
       '0 个文件中有 0 个结果；结果已截断（已达上限）；已取消；已跳过 2 个文件（二进制 2 / 超限 0 / 不可读 0）'
     );
   });

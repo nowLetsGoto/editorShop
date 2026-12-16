@@ -4,9 +4,6 @@ import type { GitBlameLine, GitLineRange, Preferences } from '../../shared/proto
 import { toMonacoOptions } from './monaco-options';
 import { MONACO_SCROLLBAR } from './scrollbar';
 import { languageFor } from './language';
-import type { ExtensionTextEdit } from '../../shared/protocol';
-import { ensureLanguageProviders } from '../extensions/language-bridge';
-import { registerModel, unregisterModel } from '../extensions/model-registry';
 import { blameDecorations } from './blame-decoration';
 import { createDiffGapZones, type DiffGapZones } from './diff-gap-zones';
 import { attachScrollLink, type ScrollLink } from '../workbench/scroll-sync';
@@ -26,7 +23,6 @@ export type EditorCommand =
 export class MonacoAdapter {
   private editor: monaco.editor.IStandaloneCodeEditor | undefined;
   private model: monaco.editor.ITextModel | undefined;
-  private documentUri: string | undefined;
   private changeSubscription: monaco.IDisposable | undefined;
   private blameProvider: ((line: number) => Promise<GitBlameLine | null>) | undefined;
   private blameDecorations: monaco.editor.IEditorDecorationsCollection | undefined;
@@ -40,16 +36,6 @@ export class MonacoAdapter {
   private scrollSubscription: { dispose(): void } | undefined;
   private blurHandler: (() => void) | undefined;
   private blurSubscription: monaco.IDisposable | undefined;
-  private selectionHandler: ((line: number, column: number) => void) | undefined;
-  private changeHandler: ((changes: ExtensionTextEdit[]) => void) | undefined;
-  private selectionSubscription: monaco.IDisposable | undefined;
-  private breakpointDecorations: monaco.editor.IEditorDecorationsCollection | undefined;
-  private executionDecorations: monaco.editor.IEditorDecorationsCollection | undefined;
-  /** attach 之前下发的断点/执行行先存着，编辑器建好后补上。 */
-  private breakpointLines: readonly number[] = [];
-  private executionLine: number | undefined;
-  private breakpointHandler: ((line: number) => void) | undefined;
-  private glyphSubscription: monaco.IDisposable | undefined;
 
   /** 与只读快照共享滚动：两侧一起滚，改动点才对得上。 */
   setScrollLink(link: ScrollLink | undefined): void {
@@ -58,79 +44,25 @@ export class MonacoAdapter {
     this.scrollSubscription = this.editor && link ? attachScrollLink(this.editor, link) : undefined;
   }
 
-  /** 内容变化：上层据此把「用户输入」同步给扩展（扩展自己的编辑不走这里）。 */
-  setChangeHandler(handler: ((changes: ExtensionTextEdit[]) => void) | undefined): void {
-    this.changeHandler = handler;
-  }
-
-  /** 光标位置变化：上层据此把选区同步给扩展。 */
-  setSelectionHandler(handler: ((line: number, column: number) => void) | undefined): void {
-    this.selectionHandler = handler;
-    this.selectionSubscription?.dispose();
-    this.selectionSubscription = this.editor && handler
-      ? this.editor.onDidChangeCursorSelection((event) => {
-        this.selectionHandler?.(event.selection.positionLineNumber, event.selection.positionColumn);
-      })
-      : undefined;
-  }
-
   /** 编辑器失去焦点时通知上层（自动保存用）。 */
   setBlurHandler(handler: (() => void) | undefined): void {
     this.blurHandler = handler;
     this.blurSubscription?.dispose();
-    this.selectionSubscription?.dispose();
     this.blurSubscription = this.editor && handler
       ? this.editor.onDidBlurEditorText(() => this.blurHandler?.())
       : undefined;
   }
 
-  /** 断点：glyph margin 里的红点，行号由上层维护（1 基）。 */
-  setBreakpoints(lines: readonly number[]): void {
-    this.breakpointLines = [...new Set(lines)]
-      .filter((line) => Number.isInteger(line) && line > 0)
-      .sort((left, right) => left - right);
-    this.renderBreakpoints();
-  }
-
-  /** 当前执行行：整行高亮，undefined 表示清除（继续运行或没有暂停）。 */
-  setExecutionLine(line: number | undefined): void {
-    this.executionLine = line !== undefined && Number.isInteger(line) && line > 0 ? line : undefined;
-    this.renderExecutionLine();
-  }
-
-  /** 点击 glyph margin 时把行号交给上层：断点的唯一真相在上层，适配器只负责显示。 */
-  setBreakpointHandler(handler: ((line: number) => void) | undefined): void {
-    this.breakpointHandler = handler;
-    this.glyphSubscription?.dispose();
-    this.glyphSubscription = this.editor && handler
-      ? this.editor.onMouseDown((event) => {
-        // 只认 glyph margin：点正文不该下断点。
-        if (event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) return;
-        const line = event.target.position?.lineNumber;
-        if (line) this.breakpointHandler?.(line);
-      })
-      : undefined;
-  }
-
   attach(element: HTMLElement, document: DocumentController, preferences: Preferences): void {
-    // dispose 会清空调试装饰与已存的行号，先取出来，建好编辑器后补回去。
-    const pendingBreakpoints = this.breakpointLines;
-    const pendingExecutionLine = this.executionLine;
-    const pendingBreakpointHandler = this.breakpointHandler;
     this.dispose();
 
     this.model = monaco.editor.createModel(
       document.value,
       languageFor(document.uri)
     );
-    // 语言能力按实际用到的语言注册一次；没有扩展提供时 provider 返回空，不影响内置行为。
-    ensureLanguageProviders(this.model.getLanguageId());
-    // 诊断事件用文件路径找模型，这里登记一次对应关系。
-    this.documentUri = document.uri;
-    registerModel(document.uri, this.model);
     // Monaco 的主题是全局状态（monaco.editor.setTheme 对所有编辑器生效）：
     // create 时省略 theme 才能继承当前全局主题，写死 'vs-dark' 会在切页签/重开文件时
-    // 把扩展主题覆盖掉。这样也无需从 declarative-host 反向导出当前主题 id，不产生循环依赖。
+    // 覆盖掉已经生效的主题。
     this.editor = monaco.editor.create(element, {
       model: this.model,
       automaticLayout: true,
@@ -140,8 +72,6 @@ export class MonacoAdapter {
       contextmenu: false,
       // 行内 blame 的详情要能用鼠标选中复制提交 id，所以悬停面板不能一离开文本就消失。
       hover: { sticky: true },
-      // 断点红点画在行号左侧的 glyph margin 里，必须显式开启这一栏。
-      glyphMargin: true,
       // 与侧栏、差异视图共用同一套滚动条尺寸（10/6），全应用只保留一种观感。
       scrollbar: MONACO_SCROLLBAR,
       ...toMonacoOptions(preferences)
@@ -152,11 +82,6 @@ export class MonacoAdapter {
 
     this.gapZones = createDiffGapZones(this.editor);
     this.gapZones.apply(this.diffGaps);
-
-    // 编辑器就绪：把 attach 之前就下发的断点与执行行补上。
-    this.setBreakpoints(pendingBreakpoints);
-    this.setExecutionLine(pendingExecutionLine);
-    this.setBreakpointHandler(pendingBreakpointHandler);
 
     this.changeSubscription = this.model.onDidChangeContent((event) => {
       if (event.isFlush) return;
@@ -178,21 +103,7 @@ export class MonacoAdapter {
       } catch {
         this.model?.setValue(document.value);
       }
-
-      // Monaco 的 range 已经是 1 基，正好是扩展 API 的坐标，不用换算。
-      this.changeHandler?.(event.changes.map((change) => ({
-        line: change.range.startLineNumber,
-        column: change.range.startColumn,
-        endLine: change.range.endLineNumber,
-        endColumn: change.range.endColumn,
-        newText: change.text
-      })));
     });
-  }
-
-  /** 触发格式化：由 Monaco 的 format action 找 provider，我们只负责发起。 */
-  format(): void {
-    void this.editor?.getAction('editor.action.formatDocument')?.run();
   }
 
   focus(): void {
@@ -251,33 +162,6 @@ export class MonacoAdapter {
   setDiffGaps(gaps: readonly DiffGap[] | undefined): void {
     this.diffGaps = gaps ?? [];
     this.gapZones?.apply(this.diffGaps);
-  }
-
-  private renderBreakpoints(): void {
-    if (!this.editor) return;
-    this.breakpointDecorations ??= this.editor.createDecorationsCollection();
-    if (this.breakpointLines.length === 0) {
-      this.breakpointDecorations.clear();
-      return;
-    }
-    this.breakpointDecorations.set(this.breakpointLines.map((line) => ({
-      range: new monaco.Range(line, 1, line, 1),
-      options: { glyphMarginClassName: 'debug-breakpoint' }
-    })));
-  }
-
-  private renderExecutionLine(): void {
-    if (!this.editor) return;
-    this.executionDecorations ??= this.editor.createDecorationsCollection();
-    const line = this.executionLine;
-    if (line === undefined) {
-      this.executionDecorations.clear();
-      return;
-    }
-    this.executionDecorations.set([{
-      range: new monaco.Range(line, 1, line, 1),
-      options: { isWholeLine: true, className: 'debug-execution-line' }
-    }]);
   }
 
   private refreshBlame(lineNumber: number): void {
@@ -342,16 +226,10 @@ export class MonacoAdapter {
     this.blameSubscription?.dispose();
     this.blameDecorations?.clear();
     this.diffDecorations?.clear();
-    this.breakpointDecorations?.clear();
-    this.executionDecorations?.clear();
-    this.glyphSubscription?.dispose();
     this.gapZones?.dispose();
     this.changeSubscription?.dispose();
     this.scrollSubscription?.dispose();
     this.blurSubscription?.dispose();
-    this.selectionSubscription?.dispose();
-    if (this.documentUri) unregisterModel(this.documentUri);
-    this.documentUri = undefined;
     this.editor?.dispose();
     this.model?.dispose();
     this.changeSubscription = undefined;
@@ -361,12 +239,6 @@ export class MonacoAdapter {
     this.blameDecorations = undefined;
     this.blameProvider = undefined;
     this.gapZones = undefined;
-    this.breakpointDecorations = undefined;
-    this.executionDecorations = undefined;
-    this.breakpointLines = [];
-    this.executionLine = undefined;
-    this.breakpointHandler = undefined;
-    this.glyphSubscription = undefined;
     this.editor = undefined;
     this.model = undefined;
   }

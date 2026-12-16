@@ -5,11 +5,6 @@ import * as monaco from 'monaco-editor/esm/vs/editor/editor.api.js';
 import 'monaco-editor/esm/vs/editor/contrib/find/browser/findController.js';
 import 'monaco-editor/esm/vs/editor/contrib/clipboard/browser/clipboard.js';
 import 'monaco-editor/esm/vs/editor/contrib/hover/browser/hoverContribution.js';
-// editor.api 只带了 format 的服务层，`editor.action.formatDocument` 这个 action 在 formatActions 里。
-import 'monaco-editor/esm/vs/editor/contrib/format/browser/formatActions.js';
-// CodeLens 是可插拔贡献：不引的话 provider 注册了也不会渲染。
-// 它依赖的缓存服务必须在「服务集合初始化之前」注册，所以放在主包的 monaco-services。
-import 'monaco-editor/esm/vs/editor/contrib/codelens/browser/codelensController.js';
 // 语言着色同样按需贡献：不引就只有纯文本，没有高亮。
 import 'monaco-editor/esm/vs/basic-languages/javascript/javascript.contribution.js';
 import 'monaco-editor/esm/vs/basic-languages/typescript/typescript.contribution.js';
@@ -17,6 +12,8 @@ import 'monaco-editor/esm/vs/basic-languages/markdown/markdown.contribution.js';
 // 查找/替换面板、折叠、悬停操作条的图标是 codicon 私有区字形，缺字体时会变成方框。
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon.css';
 import 'monaco-editor/esm/vs/base/browser/ui/codicons/codicon/codicon-modifiers.css';
+import { getCurrentTheme, subscribeTheme } from '../theme/current-theme';
+import { applyMonacoTheme } from './monaco-theme';
 
 /**
  * Monaco 的唯一运行时入口：可编辑编辑器与差异只读快照都从这里加载，
@@ -45,3 +42,9 @@ export function registerJsonTokenizer(): void {
 }
 
 registerJsonTokenizer();
+
+// Monaco 是懒加载的（首次打开文件才走到这里），所以主题在这里接入：
+// 1. 加载时按 current-theme 里已生效的主题注册并应用，避免回落到默认浅色 `vs` 出现白底；
+// 2. 订阅后续的主题切换，让已创建的编辑器随用户选择即时换肤（Monaco 主题是全局状态）。
+applyMonacoTheme(monaco, getCurrentTheme());
+subscribeTheme((theme) => applyMonacoTheme(monaco, theme));

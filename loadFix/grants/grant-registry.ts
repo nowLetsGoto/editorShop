@@ -21,6 +21,15 @@ export class GrantRegistry {
     return grant;
   }
 
+  /**
+   * 把一个已选定的路径变成「可读写授权选择」，不负责路径从哪来。
+   * mode='write' 是打开文件/文件夹的统一策略：choose、chooseSaveTarget 与 Dock 拖放三条入口一致，
+   * 因此这里固定 write，调用方只需给出路径与条目类型。
+   */
+  grantForPath(uri: string, kind: GrantKind): { uri: string; grantId: string } {
+    return { uri, grantId: this.create(uri, 'write', kind).id };
+  }
+
   revoke(id: string): void {
     this.grants.delete(id);
   }

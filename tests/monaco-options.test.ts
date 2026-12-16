@@ -5,14 +5,11 @@ import { toMonacoOptions } from '../preFix/editor/monaco-options';
 describe('toMonacoOptions', () => {
   it('maps booleans to on/off strings and keeps numeric fields as-is', () => {
     expect(toMonacoOptions({
+      ...defaultPreferences,
       fontSize: 18,
       wordWrap: true,
       lineNumbers: false,
-      tabSize: 2,
-      theme: 'default',
-      gitBlameInline: true,
-      autoSave: 'onBlur',
-      locale: 'zh-CN'
+      tabSize: 2
     })).toEqual({ fontSize: 18, wordWrap: 'on', lineNumbers: 'off', tabSize: 2 });
   });
 

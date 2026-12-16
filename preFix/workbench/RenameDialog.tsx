@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { AccessibleDialog } from '../ui/radix-boundary';
+import { useT } from '../i18n/I18nProvider';
 
 // 只负责收集新名字，不做校验、不发请求；Escape 取消由 AccessibleDialog（Radix）承担。
 export function RenameDialog({ open, initialName, onSubmit, onCancel }: {
@@ -10,6 +11,7 @@ export function RenameDialog({ open, initialName, onSubmit, onCancel }: {
   onSubmit: (name: string) => void;
   onCancel: () => void;
 }): JSX.Element {
+  const t = useT();
   const [name, setName] = useState(initialName);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -28,11 +30,11 @@ export function RenameDialog({ open, initialName, onSubmit, onCancel }: {
   };
 
   return (
-    <AccessibleDialog open={open} title="重命名" onOpenChange={(next) => { if (!next) onCancel(); }}>
+    <AccessibleDialog open={open} title={t('dialog.renameTitle')} onOpenChange={(next) => { if (!next) onCancel(); }}>
       <input
         ref={inputRef}
         value={name}
-        aria-label="新名称"
+        aria-label={t('dialog.renameLabel')}
         {...stylex.props(styles.renameInput)}
         onChange={(event) => setName(event.target.value)}
         onKeyDown={(event) => {
@@ -42,8 +44,8 @@ export function RenameDialog({ open, initialName, onSubmit, onCancel }: {
         }}
       />
       <div {...stylex.props(styles.dialogActions)}>
-        <button type="button" {...stylex.props(styles.button)} onClick={onCancel}>取消</button>
-        <button type="button" {...stylex.props(styles.button)} onClick={submit}>确定</button>
+        <button type="button" {...stylex.props(styles.button)} onClick={onCancel}>{t('common.cancel')}</button>
+        <button type="button" {...stylex.props(styles.button)} onClick={submit}>{t('common.confirm')}</button>
       </div>
     </AccessibleDialog>
   );

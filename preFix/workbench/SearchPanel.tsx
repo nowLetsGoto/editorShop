@@ -6,6 +6,8 @@ import { createId } from '../core/id';
 import { styles } from '../styles/workbench.stylex';
 import { AutoGrowTextarea } from './AutoGrowTextarea';
 import { canHighlight, describeOutcome } from './search-panel-model';
+import { useT } from '../i18n/I18nProvider';
+import type { Translate } from '../i18n/translate';
 
 const DEBOUNCE_MS = 300;
 
@@ -16,6 +18,10 @@ export function SearchPanel({ rootUri, grantId, onOpen }: {
   grantId: string;
   onOpen: (uri: string, line: number, column: number) => void;
 }): JSX.Element {
+  const t = useT();
+  // 搜索是异步的：catch 里取 ref 中的最新 t，语言切换不会重启在途请求。
+  const tRef = useRef(t);
+  tRef.current = t;
   const [query, setQuery] = useState('');
   const [matchCase, setMatchCase] = useState(false);
   const [matchWholeWord, setMatchWholeWord] = useState(false);
@@ -52,7 +58,7 @@ export function SearchPanel({ rootUri, grantId, onOpen }: {
         .catch((failure: unknown) => {
           if (latest.current !== searchId) return;
           setOutcome(undefined);
-          setError(failure instanceof Error ? failure.message : '搜索失败');
+          setError(failure instanceof Error ? failure.message : tRef.current('search.failed'));
           setPhase('error');
         });
     }, DEBOUNCE_MS);
@@ -68,20 +74,20 @@ export function SearchPanel({ rootUri, grantId, onOpen }: {
       <div {...stylex.props(styles.searchRow)}>
         <AutoGrowTextarea
           value={query}
-          placeholder="搜索"
-          ariaLabel="搜索内容"
+          placeholder={t('common.search')}
+          ariaLabel={t('search.ariaLabel')}
           onChange={setQuery}
         />
 
         <div {...stylex.props(styles.searchOptions)}>
-          <OptionToggle label="Aa" title="区分大小写" pressed={matchCase} onToggle={() => setMatchCase((value) => !value)} />
-          <OptionToggle label="ab|" title="全字匹配" pressed={matchWholeWord} onToggle={() => setMatchWholeWord((value) => !value)} />
-          <OptionToggle label=".*" title="使用正则表达式" pressed={useRegex} onToggle={() => setUseRegex((value) => !value)} />
+          <OptionToggle label="Aa" title={t('search.matchCase')} pressed={matchCase} onToggle={() => setMatchCase((value) => !value)} />
+          <OptionToggle label="ab|" title={t('search.wholeWord')} pressed={matchWholeWord} onToggle={() => setMatchWholeWord((value) => !value)} />
+          <OptionToggle label=".*" title={t('search.useRegex')} pressed={useRegex} onToggle={() => setUseRegex((value) => !value)} />
         </div>
       </div>
 
       <p {...stylex.props(styles.searchStatus)} aria-live="polite">
-        {statusText(phase, outcome, error)}
+        {statusText(phase, outcome, error, t)}
       </p>
 
       {outcome?.files.map((file) => (
@@ -127,10 +133,11 @@ function OptionToggle({ label, title, pressed, onToggle }: {
   );
 }
 
-function statusText(phase: Phase, outcome: SearchOutcome | undefined, error: string | undefined): string {
-  if (phase === 'error') return error ?? '搜索失败';
-  if (phase === 'searching') return '搜索中…';
-  if (phase === 'done' && outcome) return describeOutcome(outcome);
+/** 单一状态行：把阶段、摘要与动态错误收成一句话；t 用于翻译固定文案。 */
+function statusText(phase: Phase, outcome: SearchOutcome | undefined, error: string | undefined, t: Translate): string {
+  if (phase === 'error') return error ?? t('search.failed');
+  if (phase === 'searching') return t('search.searching');
+  if (phase === 'done' && outcome) return describeOutcome(outcome, t);
   return '';
 }
 

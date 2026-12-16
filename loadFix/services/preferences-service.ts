@@ -1,6 +1,14 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { DEFAULT_LOCALE, defaultPreferences, isLocaleId, type Preferences } from '../../shared/protocol';
+import {
+  DEFAULT_LOCALE,
+  DEFAULT_MODEL_ID,
+  defaultPreferences,
+  isLocaleId,
+  resolveThemeId,
+  type CustomModel,
+  type Preferences
+} from '../../shared/protocol';
 
 export class PreferencesService {
   constructor(private readonly file: string) {}
@@ -9,11 +17,18 @@ export class PreferencesService {
     try {
       const value = JSON.parse(await fs.readFile(this.file, 'utf8')) as Partial<Preferences>;
       // 与默认值合并：旧版本配置文件缺字段时也能启动，不会因为少一个键就整份作废。
-      // locale 单独归一：非法值（例如未来新版写入的 ja）不能污染字典查找，回落默认语言。
+      // locale 与 theme 单独归一：非法值（例如未来新版写入的 ja、旧版的 default）
+      // 不能污染字典查找或主题查找，统一回落默认值。
+      const customModels = normalizeCustomModels(value.customModels);
       return {
         ...defaultPreferences,
         ...value,
-        locale: isLocaleId(value.locale) ? value.locale : DEFAULT_LOCALE
+        locale: isLocaleId(value.locale) ? value.locale : DEFAULT_LOCALE,
+        theme: resolveThemeId(value.theme),
+        customModels,
+        // 默认模型必须指向「此刻真实存在」的模型：直接写死 DEFAULT_MODEL_ID 会丢掉用户的
+        // 自定义选择，而原样透传已删除的 id 又会让设置页显示一个空默认项。
+        defaultModelId: normalizeDefaultModelId(value.defaultModelId, customModels)
       };
     } catch {
       // 配置缺失或损坏时回退安全默认值，避免阻塞启动。
@@ -27,4 +42,38 @@ export class PreferencesService {
     await fs.mkdir(path.dirname(this.file), { recursive: true });
     await fs.writeFile(this.file, JSON.stringify(value), 'utf8');
   }
+}
+
+/**
+ * 自定义模型列表归一：只保留结构完整的条目。
+ * 配置文件可能被手工编辑过，缺 id/name 的条目留着会让 React key 重复或渲染出空白行。
+ */
+function normalizeCustomModels(value: unknown): CustomModel[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is CustomModel => {
+    if (typeof item !== 'object' || item === null) return false;
+    const model = item as Partial<CustomModel>;
+    return typeof model.id === 'string' && model.id.length > 0
+      && typeof model.name === 'string' && model.name.length > 0
+      && typeof model.baseUrl === 'string'
+      && typeof model.apiKey === 'string'
+      && Array.isArray(model.capabilities) && model.capabilities.length > 0;
+  });
+}
+
+/** 默认模型归一：仍在（内置或自定义）列表里就保留，否则回落到随版本发布的默认模型。 */
+function normalizeDefaultModelId(value: unknown, customModels: readonly CustomModel[]): string {
+  if (typeof value !== 'string' || value.length === 0) return DEFAULT_MODEL_ID;
+  if (value === DEFAULT_MODEL_ID) return value;
+  const exists = customModels.some((model) => model.id === value) || isBuiltinModelId(value);
+  return exists ? value : DEFAULT_MODEL_ID;
+}
+
+/**
+ * 内置模型 id 白名单：从 model-catalog 引入会把 renderer 目录拖进主进程构建，
+ * 因此这里只做「非自定义即内置」的弱判定——内置清单的任何 id 都以 deepseek-/glm-/seed-/coze- 开头。
+ * 判断不出的值一律回落默认模型，这是安全的方向（宁可回到默认，也不指向不存在的东西）。
+ */
+function isBuiltinModelId(id: string): boolean {
+  return /^(deepseek|glm|seed|coze)-/.test(id);
 }

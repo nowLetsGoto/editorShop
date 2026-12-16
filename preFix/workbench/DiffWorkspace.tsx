@@ -11,6 +11,7 @@ import { EditorPane } from './EditorPane';
 import { sideLabel, snapshotForSide, type DiffSession } from './diff-session';
 import { diffGaps, type DiffGap } from './diff-gap';
 import { countLines } from './diff-overview-model';
+import { useT } from '../i18n/I18nProvider';
 import { createScrollLink } from './scroll-sync';
 
 export type DiffWorkspaceStatus = 'loading' | 'ready' | 'error';
@@ -41,6 +42,7 @@ export function DiffWorkspace({
   /** 右侧可编辑编辑器失焦：交给上层自动保存。 */
   onEditorBlur?: (document: DocumentController) => void;
 }): JSX.Element {
+  const t = useT();
   // 左右共用一个滚动链路：滚哪边，另一边都跟着走，改动点才看得清。
   const scrollLink = useMemo(() => createScrollLink(), []);
   // 概览标尺点出来的跳转目标。nonce 让「同一处改动连点两次」也算一次新请求，
@@ -54,8 +56,8 @@ export function DiffWorkspace({
   const original = ready ? snapshotForSide(session.diff, 'original') : { text: '', ranges: [] as GitLineRange[] };
   const modified = ready ? snapshotForSide(session.diff, 'modified') : { text: '', ranges: [] as GitLineRange[] };
   const originalNotice = ready && session.diff.binary
-    ? '二进制文件不显示文本差异。'
-    : ready && session.diff.truncated ? '内容过长，已截断显示。' : undefined;
+    ? t('diff.binaryNoDiff')
+    : ready && session.diff.truncated ? t('diff.truncated') : undefined;
   // 占位按 hunk 推导，且必须记住数组身份：每次渲染都新建一份会让编辑器重复重排 view zone。
   const hunks = ready ? session.diff.hunks : undefined;
   const originalGaps = useMemo(() => (hunks ? diffGaps(hunks, 'original') : NO_GAPS), [hunks]);
@@ -73,8 +75,8 @@ export function DiffWorkspace({
   // 点过概览标尺之后以跳转目标为准，此时 revealLine 由 jump 驱动。
   const originalRevealLine = activeJump?.original ?? hunks?.[0]?.original.start;
   const modifiedRevealLine = activeJump?.modified ?? hunks?.[0]?.modified.start;
-  const leftLabel = ready ? sideLabel(session, 'original') : '改动前';
-  const rightLabel = ready ? sideLabel(session, 'modified') : '改动后';
+  const leftLabel = ready ? sideLabel(session, 'original', t) : t('diff.before');
+  const rightLabel = ready ? sideLabel(session, 'modified', t) : t('diff.after');
   const rightHasDocument = ready && !session.staged && session.editable && document !== undefined;
   const rightUnavailable = ready && !session.staged && (!session.editable || !document);
   // nonce 只递增、不参与定位：连点同一块时 revealLine 没变，靠它把两侧的 effect 重新触发一次。
@@ -94,22 +96,22 @@ export function DiffWorkspace({
 
   const renderStatus = (side: DiffSide): JSX.Element | undefined => {
     if (displayStatus === 'loading') {
-      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>正在读取「{currentTitle}」的差异…</p>;
+      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{t('diff.reading', { title: currentTitle })}</p>;
     }
     if (displayStatus === 'error') {
-      return <p role="alert" {...stylex.props(styles.diffStatusMessage)}>无法读取「{currentTitle}」的差异：{error ?? '未知错误'}</p>;
+      return <p role="alert" {...stylex.props(styles.diffStatusMessage)}>{t('diff.readError', { title: currentTitle, error: error ?? t('common.unknownError') })}</p>;
     }
     if (ready && side === 'original' && (session.changeKind === 'added' || session.changeKind === 'untracked')) {
-      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>新增文件：此版本没有改动前快照。</p>;
+      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{t('diff.newFile')}</p>;
     }
     if (ready && side === 'modified' && session.changeKind === 'deleted') {
-      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{session.staged ? '已暂存删除：' : '文件已删除：'}工作区版本不存在。</p>;
+      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{t(session.staged ? 'diff.stagedDeleted' : 'diff.fileDeleted')}{t('diff.worktreeMissing')}</p>;
     }
     if (rightUnavailable && side === 'modified') {
-      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>工作区版本不可编辑或不可读取；为避免显示错误快照，此处不替代为只读内容。</p>;
+      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{t('diff.worktreeNotEditable')}</p>;
     }
     if (ready && session.diff.binary) {
-      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>二进制文件不显示文本内容。</p>;
+      return <p role="status" {...stylex.props(styles.diffStatusMessage)}>{t('diff.binaryNoContent')}</p>;
     }
     return undefined;
   };
@@ -153,25 +155,25 @@ export function DiffWorkspace({
     const label = side === 'original' ? leftLabel : rightLabel;
     const isEditableRight = side === 'modified' && rightHasDocument;
     return (
-      <section aria-label={`${label}编辑器组`} {...stylex.props(styles.diffEditorGroup)}>
+      <section aria-label={t('diff.editorGroup', { label })} {...stylex.props(styles.diffEditorGroup)}>
         <div {...stylex.props(styles.diffGroupHeader)}>
-          <div role="tablist" aria-label={`${label}标签栏`} {...stylex.props(styles.diffGroupTabs)}>
+          <div role="tablist" aria-label={t('diff.tabList', { label })} {...stylex.props(styles.diffGroupTabs)}>
             <button
               type="button"
               role="tab"
               aria-selected="true"
-              aria-label={`${label}：${currentTitle}`}
+              aria-label={t('diff.tabLabel', { label, title: currentTitle })}
               title={currentPath}
               {...stylex.props(styles.diffGroupTab)}
             >
               <span {...stylex.props(styles.diffGroupTabLabel)}>{label} · {currentTitle}</span>
             </button>
           </div>
-          <span {...stylex.props(styles.diffModeLabel)}>{isEditableRight ? '可编辑' : '只读'}</span>
+          <span {...stylex.props(styles.diffModeLabel)}>{t(isEditableRight ? 'common.editable' : 'common.readOnly')}</span>
           <button
             type="button"
-            aria-label={`关闭${label}差异组`}
-            title="关闭差异工作区"
+            aria-label={t('diff.closeGroup', { label })}
+            title={t('diff.closeWorkspace')}
             {...stylex.props(styles.diffGroupClose)}
             onClick={onClose}
           >
@@ -205,7 +207,7 @@ export function DiffWorkspace({
   };
 
   return (
-    <div aria-label="Git 文件差异工作区" {...stylex.props(styles.diffWorkspace)}>
+    <div aria-label={t('diff.workspaceAria')} {...stylex.props(styles.diffWorkspace)}>
       <DiffSplitPane left={renderGroup('original')} right={renderGroup('modified')} />
     </div>
   );
