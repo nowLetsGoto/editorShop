@@ -63,20 +63,28 @@ for (filename, size) in representations {
     context.imageInterpolation = .high
     let graphics = context.cgContext
 
-    // 白底 JPEG 没有 alpha，先铺白再画，避免小尺寸边缘出现黑边。
-    NSColor.white.setFill()
-    NSRect(x: 0, y: 0, width: size, height: size).fill()
-
-    // 源图元素铺满整个画布，系统还会再套一层边距，直接铺满会比别的应用大一圈。
-    // 缩到 80% 并居中，对齐 macOS 应用图标的内容区比例。
+    // 关键：画布必须透明。之前虽把源图缩到 80%，却先把整张画布铺成白色；
+    // JPEG 自带白底，外侧 20% 又和底色融成一整块白方形，所以在 Dock 里看起来没有变小。
+    // 现在把完整源图放进 80% 的圆角内容区，外圈留透明边，保持图案不变，只缩小整体可见范围。
+    graphics.clear(CGRect(x: 0, y: 0, width: size, height: size))
     let inset = CGFloat(size) * 0.10
-    graphics.interpolationQuality = .high
-    graphics.draw(sourceImage, in: CGRect(
+    let contentRect = CGRect(
         x: inset,
         y: inset,
         width: CGFloat(size) - inset * 2,
         height: CGFloat(size) - inset * 2
-    ))
+    )
+    let cornerRadius = CGFloat(size) * 0.17
+    let roundedTile = CGPath(
+        roundedRect: contentRect,
+        cornerWidth: cornerRadius,
+        cornerHeight: cornerRadius,
+        transform: nil
+    )
+    graphics.addPath(roundedTile)
+    graphics.clip()
+    graphics.interpolationQuality = .high
+    graphics.draw(sourceImage, in: contentRect)
 
     context.flushGraphics()
     NSGraphicsContext.restoreGraphicsState()
