@@ -130,13 +130,15 @@ for (filename, size, points) in representations {
     switch points {
     case ...16: compensation = 2.6
     case ...32: compensation = 2.0
-    case ...128: compensation = 1.35
+    case ...128: compensation = 1.8
     default: compensation = 1
     }
 
-    let cubeWidth = 13 * compensation
-    let networkWidth = 7 * compensation
-    let nodeRadius = 13 * compensation
+    // 基准线宽按图元缩放同步收细；小尺寸不缩放，用较粗的基准保证可辨识度。
+    let artBase: CGFloat = points <= 32 ? 13 : 9
+    let cubeWidth = artBase * compensation
+    let networkWidth = artBase * 0.55 * compensation
+    let nodeRadius = artBase * 0.78 * compensation
 
     paper.setFill()
     NSRect(x: 0, y: 0, width: 1024, height: 1024).fill()
@@ -149,6 +151,17 @@ for (filename, size, points) in representations {
     hairline.setStroke()
     tile.lineWidth = 5
     tile.stroke()
+
+    // 图元围绕画布中心整体缩小：参考图里立方体只占画面约三分之一，
+    // 直接按原尺寸画到图标里会撑满整个底板，在 Dock 里显得又大又挤。
+    // 16/32pt 不缩放：图元缩到 0.62 后只有约 9px 宽，线框会退化成一两个
+    // 亚像素被抗锯齿抹成浅灰（实测最深像素只有 #AAA）。小尺寸要保证可辨识度，
+    // 宁可让图元占满底板，也不能糊成一团淡影。
+    let artScale: CGFloat = points <= 32 ? 1 : 0.62
+    graphics.saveGState()
+    graphics.translateBy(x: 512, y: 512)
+    graphics.scaleBy(x: artScale, y: artScale)
+    graphics.translateBy(x: -512, y: -512)
 
     // 16/32pt 只画外六边形轮廓：内部的「中心交点→底点」竖棱在 32px 下
     // 会和金色网络重叠成一坨，去掉后反而更像一个通透的线框盒子。
@@ -204,6 +217,7 @@ for (filename, size, points) in representations {
         node.stroke()
     }
 
+    graphics.restoreGState()
     context.flushGraphics()
     NSGraphicsContext.restoreGraphicsState()
     let png = bitmap.representation(using: .png, properties: [:])!
