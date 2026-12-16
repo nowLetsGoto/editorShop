@@ -67,8 +67,16 @@ for (filename, size) in representations {
     NSColor.white.setFill()
     NSRect(x: 0, y: 0, width: size, height: size).fill()
 
+    // 源图元素铺满整个画布，系统还会再套一层边距，直接铺满会比别的应用大一圈。
+    // 缩到 80% 并居中，对齐 macOS 应用图标的内容区比例。
+    let inset = CGFloat(size) * 0.10
     graphics.interpolationQuality = .high
-    graphics.draw(sourceImage, in: CGRect(x: 0, y: 0, width: size, height: size))
+    graphics.draw(sourceImage, in: CGRect(
+        x: inset,
+        y: inset,
+        width: CGFloat(size) - inset * 2,
+        height: CGFloat(size) - inset * 2
+    ))
 
     context.flushGraphics()
     NSGraphicsContext.restoreGraphicsState()
