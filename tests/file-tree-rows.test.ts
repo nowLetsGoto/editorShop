@@ -75,4 +75,37 @@ describe('buildTreeRows', () => {
     expect(expanded.size).toBe(1);
     expect(expanded.get(src.uri)).toBe(children);
   });
+
+  it('同层排序：文件夹优先，组内自然序（file2 在 file10 前）且不区分大小写', () => {
+    const rows = buildTreeRows(
+      [
+        file('file10.ts', '/root/file10.ts'),
+        directory('src'),
+        file('README.md', '/root/README.md'),
+        directory('assets'),
+        file('file2.ts', '/root/file2.ts')
+      ],
+      new Map()
+    );
+
+    expect(rows.map((row) => row.entry.name)).toEqual([
+      'assets',
+      'src',
+      'file2.ts',
+      'file10.ts',
+      'README.md'
+    ]);
+  });
+
+  it('展开后的子目录同样按文件夹优先 + 自然序排列', () => {
+    const src = directory('src');
+    const expanded = new Map([[src.uri, [
+      file('index.ts', '/root/src/index.ts'),
+      directory('components', '/root/src/components')
+    ]]]);
+
+    const rows = buildTreeRows([src], expanded);
+
+    expect(rows.map((row) => row.entry.name)).toEqual(['src', 'components', 'index.ts']);
+  });
 });

@@ -5,6 +5,25 @@ import type { DirectoryPage } from '../../shared/protocol';
 
 const PAGE_SIZE = 200;
 
+/**
+ * 文件树默认不展示的条目，对齐 VS Code `files.exclude` 的出厂默认：
+ * 版本库元数据（.git/.svn/.hg/CVS）与系统垃圾文件（.DS_Store/Thumbs.db）。
+ * 只作用于文件树的列目录结果（page），不拦截用户主动打开的同名文件，
+ * 也不改变搜索/替换的既有遍历口径（那边另有 listFiles）。
+ */
+const DEFAULT_EXCLUDED_NAMES: ReadonlySet<string> = new Set([
+  '.git',
+  '.svn',
+  '.hg',
+  'CVS',
+  '.DS_Store',
+  'Thumbs.db'
+]);
+
+export function isDefaultExcludedName(name: string): boolean {
+  return DEFAULT_EXCLUDED_NAMES.has(name);
+}
+
 export interface ListFilesOptions {
   signal?: AbortSignal;
   limit: number;
@@ -25,6 +44,9 @@ export class DirectoryService {
     let hasMore = false;
 
     for await (const entry of directory) {
+      // 过滤放在游标计数之前：分页游标按「可见条目」推进，
+      // 否则被隐藏项会占掉 offset，导致翻页漏条或重复。
+      if (isDefaultExcludedName(entry.name)) continue;
       if (skipped < offset) {
         skipped += 1;
         continue;
