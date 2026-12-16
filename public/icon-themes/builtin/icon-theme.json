@@ -1,0 +1,291 @@
+{
+  "name": "内置图标",
+  "iconDefinitions": {
+    "ts": {
+      "iconPath": "./icons/ts.svg"
+    },
+    "js": {
+      "iconPath": "./icons/js.svg"
+    },
+    "json": {
+      "iconPath": "./icons/json.svg"
+    },
+    "css": {
+      "iconPath": "./icons/css.svg"
+    },
+    "html": {
+      "iconPath": "./icons/html.svg"
+    },
+    "md": {
+      "iconPath": "./icons/md.svg"
+    },
+    "py": {
+      "iconPath": "./icons/py.svg"
+    },
+    "go": {
+      "iconPath": "./icons/go.svg"
+    },
+    "rs": {
+      "iconPath": "./icons/rs.svg"
+    },
+    "java": {
+      "iconPath": "./icons/java.svg"
+    },
+    "c": {
+      "iconPath": "./icons/c.svg"
+    },
+    "cpp": {
+      "iconPath": "./icons/cpp.svg"
+    },
+    "sh": {
+      "iconPath": "./icons/sh.svg"
+    },
+    "yaml": {
+      "iconPath": "./icons/yaml.svg"
+    },
+    "xml": {
+      "iconPath": "./icons/xml.svg"
+    },
+    "sql": {
+      "iconPath": "./icons/sql.svg"
+    },
+    "php": {
+      "iconPath": "./icons/php.svg"
+    },
+    "ruby": {
+      "iconPath": "./icons/ruby.svg"
+    },
+    "swift": {
+      "iconPath": "./icons/swift.svg"
+    },
+    "kotlin": {
+      "iconPath": "./icons/kotlin.svg"
+    },
+    "lua": {
+      "iconPath": "./icons/lua.svg"
+    },
+    "vue": {
+      "iconPath": "./icons/vue.svg"
+    },
+    "txt": {
+      "iconPath": "./icons/txt.svg"
+    },
+    "image": {
+      "iconPath": "./icons/image.svg"
+    },
+    "npm": {
+      "iconPath": "./icons/npm.svg"
+    },
+    "lock": {
+      "iconPath": "./icons/lock.svg"
+    },
+    "git": {
+      "iconPath": "./icons/git.svg"
+    },
+    "docker": {
+      "iconPath": "./icons/docker.svg"
+    },
+    "license": {
+      "iconPath": "./icons/license.svg"
+    },
+    "env": {
+      "iconPath": "./icons/env.svg"
+    },
+    "tsconfig": {
+      "iconPath": "./icons/tsconfig.svg"
+    },
+    "folder-folder": {
+      "iconPath": "./icons/folder-folder.svg"
+    },
+    "folder-folder-open": {
+      "iconPath": "./icons/folder-folder-open.svg"
+    },
+    "folder-src": {
+      "iconPath": "./icons/folder-src.svg"
+    },
+    "folder-src-open": {
+      "iconPath": "./icons/folder-src-open.svg"
+    },
+    "folder-node": {
+      "iconPath": "./icons/folder-node.svg"
+    },
+    "folder-node-open": {
+      "iconPath": "./icons/folder-node-open.svg"
+    },
+    "folder-git": {
+      "iconPath": "./icons/folder-git.svg"
+    },
+    "folder-git-open": {
+      "iconPath": "./icons/folder-git-open.svg"
+    },
+    "folder-dist": {
+      "iconPath": "./icons/folder-dist.svg"
+    },
+    "folder-dist-open": {
+      "iconPath": "./icons/folder-dist-open.svg"
+    },
+    "folder-test": {
+      "iconPath": "./icons/folder-test.svg"
+    },
+    "folder-test-open": {
+      "iconPath": "./icons/folder-test-open.svg"
+    },
+    "file": {
+      "iconPath": "./icons/file.svg"
+    }
+  },
+  "fileNames": {
+    "package.json": "npm",
+    "package-lock.json": "npm",
+    "yarn.lock": "lock",
+    "pnpm-lock.yaml": "lock",
+    "Cargo.lock": "lock",
+    "Gemfile.lock": "lock",
+    ".gitignore": "git",
+    ".gitattributes": "git",
+    ".gitmodules": "git",
+    "Dockerfile": "docker",
+    "docker-compose.yml": "docker",
+    "docker-compose.yaml": "docker",
+    ".dockerignore": "docker",
+    "LICENSE": "license",
+    "LICENSE.md": "license",
+    "LICENCE": "license",
+    "COPYING": "license",
+    ".env": "env",
+    ".env.local": "env",
+    ".env.example": "env",
+    "tsconfig.json": "tsconfig",
+    "tsconfig.node.json": "tsconfig"
+  },
+  "fileExtensions": {
+    "ts": "ts",
+    "tsx": "ts",
+    "js": "js",
+    "jsx": "js",
+    "mjs": "js",
+    "cjs": "js",
+    "json": "json",
+    "jsonc": "json",
+    "css": "css",
+    "scss": "css",
+    "sass": "css",
+    "less": "css",
+    "styl": "css",
+    "html": "html",
+    "htm": "html",
+    "md": "md",
+    "mdx": "md",
+    "markdown": "md",
+    "py": "py",
+    "pyi": "py",
+    "go": "go",
+    "rs": "rs",
+    "java": "java",
+    "c": "c",
+    "h": "c",
+    "cc": "cpp",
+    "cpp": "cpp",
+    "cxx": "cpp",
+    "hpp": "cpp",
+    "hh": "cpp",
+    "sh": "sh",
+    "bash": "sh",
+    "zsh": "sh",
+    "fish": "sh",
+    "yaml": "yaml",
+    "yml": "yaml",
+    "xml": "xml",
+    "plist": "xml",
+    "xhtml": "xml",
+    "sql": "sql",
+    "php": "php",
+    "rb": "ruby",
+    "erb": "ruby",
+    "swift": "swift",
+    "kt": "kotlin",
+    "kts": "kotlin",
+    "lua": "lua",
+    "vue": "vue",
+    "txt": "txt",
+    "log": "txt",
+    "text": "txt",
+    "png": "image",
+    "jpg": "image",
+    "jpeg": "image",
+    "gif": "image",
+    "svg": "image",
+    "webp": "image",
+    "avif": "image",
+    "bmp": "image",
+    "ico": "image",
+    "env": "env"
+  },
+  "languageIds": {
+    "typescript": "ts",
+    "typescriptreact": "ts",
+    "javascript": "js",
+    "javascriptreact": "js",
+    "json": "json",
+    "jsonc": "json",
+    "css": "css",
+    "scss": "css",
+    "less": "css",
+    "html": "html",
+    "markdown": "md",
+    "python": "py",
+    "go": "go",
+    "rust": "rs",
+    "java": "java",
+    "c": "c",
+    "cpp": "cpp",
+    "shell": "sh",
+    "shellscript": "sh",
+    "bash": "sh",
+    "yaml": "yaml",
+    "xml": "xml",
+    "sql": "sql",
+    "php": "php",
+    "ruby": "ruby",
+    "swift": "swift",
+    "kotlin": "kotlin",
+    "lua": "lua",
+    "vue": "vue",
+    "plaintext": "txt"
+  },
+  "folderNames": {
+    "src": "folder-src",
+    "lib": "folder-src",
+    "app": "folder-src",
+    "node_modules": "folder-node",
+    "dist": "folder-dist",
+    "build": "folder-dist",
+    "out": "folder-dist",
+    ".next": "folder-dist",
+    "target": "folder-dist",
+    "test": "folder-test",
+    "tests": "folder-test",
+    "__tests__": "folder-test",
+    "spec": "folder-test",
+    ".git": "folder-git"
+  },
+  "folderNamesExpanded": {
+    "src": "folder-src-open",
+    "lib": "folder-src-open",
+    "app": "folder-src-open",
+    "node_modules": "folder-node-open",
+    "dist": "folder-dist-open",
+    "build": "folder-dist-open",
+    "out": "folder-dist-open",
+    ".next": "folder-dist-open",
+    "target": "folder-dist-open",
+    "test": "folder-test-open",
+    "tests": "folder-test-open",
+    "__tests__": "folder-test-open",
+    "spec": "folder-test-open",
+    ".git": "folder-git-open"
+  },
+  "file": "file",
+  "folder": "folder-folder",
+  "folderExpanded": "folder-folder-open"
+}

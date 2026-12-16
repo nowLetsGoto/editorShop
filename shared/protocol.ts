@@ -1,6 +1,11 @@
 export const PROTOCOL_VERSION = 1 as const;
 export type ProtocolVersion = typeof PROTOCOL_VERSION;
 
+// 图标主题的默认 id 与契约定义同处 shared/icon-theme.ts，这里只做转出，
+// 让偏好、校验与渲染层读同一个常量，不必各自记住字面量。
+export { DEFAULT_ICON_THEME_ID } from './icon-theme';
+import { DEFAULT_ICON_THEME_ID } from './icon-theme';
+
 // 显示语言：首批仅简体中文 / English，值为 BCP-47 标签。
 // 放在 shared：主进程校验、持久化归一、renderer Provider 共用同一份定义。
 export const SUPPORTED_LOCALES = ['zh-CN', 'en'] as const;
@@ -51,6 +56,42 @@ export interface SearchRequest {
   rootUri: string;
   grantId: string;
   options: SearchOptions;
+}
+
+// 批量替换契约：复用搜索的匹配选项，额外带上替换文本。
+// 替换是一次真正的写盘操作，因此不复用 SearchRequest 的 searchId（两者的取消语义不同）。
+export interface ReplaceOptions extends SearchOptions {
+  /** 替换文本。正则模式下支持 $& / $1 / $$ 反向引用，字面量模式下按原样写入。 */
+  replacement: string;
+}
+export interface ReplaceRequest {
+  replaceId: string;
+  rootUri: string;
+  grantId: string;
+  options: ReplaceOptions;
+  /**
+   * 只替换这些文件（单文件替换）。省略时替换整个目录。
+   * 渲染层必须传「搜索结果里的 uri」，服务端仍逐个复核是否在 rootUri 内。
+   */
+  fileUris?: string[];
+  /**
+   * 有未保存修改的打开文档：排除在外，绝不写盘。
+   * 否则用户编辑器里的改动会在下一次保存时撞上磁盘冲突，等于白改。
+   */
+  excludeUris?: string[];
+}
+export interface ReplaceFileResult { uri: string; replacements: number; }
+/** 单个文件写失败的明细：其余文件已写入，失败项单独回传给用户，不做整体回滚。 */
+export interface ReplaceFailure { uri: string; message: string; }
+export interface ReplaceOutcome {
+  files: ReplaceFileResult[];
+  totalReplacements: number;
+  failures: ReplaceFailure[];
+  skipped: SearchSkipped;
+  /** 因存在未保存修改而被有意排除的打开文档数（渲染层传入的 excludeUris）。 */
+  skippedDirty: number;
+  /** 目录内文件数超过遍历上限：本轮只覆盖了前一部分文件。 */
+  truncated: boolean;
 }
 
 // 编辑器偏好：跨进程传输，故定义在 shared 层；主进程负责持久化，renderer 只读改写。
@@ -128,6 +169,11 @@ export interface Preferences {
   /** 界面显示语言；切换后即时生效，不重启、不弹 Toast。 */
   locale: LocaleId;
   /**
+   * 图标主题 id。指向已删除的主题时由主进程读取阶段归一为默认值，
+   * 与 defaultModelId 同样的处理方式——宁可回到默认，也不指向不存在的东西。
+   */
+  iconTheme: string;
+  /**
    * 用户接入的自定义模型；内置模型不进偏好（它们是随版本发布的静态清单）。
    * 旧配置没有这个字段时回落到空数组，不需要迁移脚本。
    */
@@ -152,6 +198,7 @@ export const defaultPreferences: Preferences = {
   gitBlameInline: true,
   autoSave: 'onBlur',
   locale: DEFAULT_LOCALE,
+  iconTheme: DEFAULT_ICON_THEME_ID,
   customModels: [],
   defaultModelId: DEFAULT_MODEL_ID
 };
@@ -216,6 +263,13 @@ export interface GitStatus {
   identity: GitIdentity;
 }
 export interface GitRootRequest { rootUri: string; grantId: string; }
+/**
+ * 订阅仓库变化：只想在别人（终端里的 git、外部客户端）改动后得到通知，
+ * 因此只要求 read 授权。返回的 watchId 同时是推送频道的后缀。
+ */
+export interface GitWatchRequest extends GitRootRequest {}
+/** 仓库变化推送：带上重读后的完整状态，渲染层直接替换，不必再往返一次 IPC。 */
+export interface GitWatchEvent { status: GitStatus; }
 export interface GitDiffRequest extends GitRootRequest { path: string; staged: boolean; }
 export interface GitRevealRequest extends GitRootRequest { path: string; }
 export interface GitDiffResult { text: string; truncated: boolean; }

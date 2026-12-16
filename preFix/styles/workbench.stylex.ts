@@ -162,12 +162,56 @@ export const styles = stylex.create({
     borderColor: tokens.accent,
     color: tokens.text
   },
+  // 替换动作是不可撤销的写盘：用实心 accent 与搜索选项开关区分开，
+  // 让人一眼看出这是「执行」而不是「切换某种过滤条件」。
+  searchReplaceAction: {
+    backgroundColor: tokens.accent,
+    color: tokens.background,
+    borderColor: tokens.accent,
+    fontWeight: 600,
+    ':hover': { color: tokens.background }
+  },
+  searchToggleDisabled: {
+    // 禁止交互时也压暗，避免用户以为还能点；鼠标改为禁止符号。
+    opacity: 0.45,
+    cursor: 'not-allowed',
+    ':hover': { color: tokens.muted }
+  },
+  // 每个文件组的标题行：文件名占满剩余宽度，替换按钮贴在右端。
+  searchGroupHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing1,
+    marginBottom: tokens.spacing1
+  },
+  // 组内的「替换此文件」只在展开替换行时出现，属于悬停级别的次级动作：
+  // 用描边按钮而不是实心，避免一屏几十个文件时被一排实心按钮压过搜索结果。
+  searchReplaceFileButton: {
+    flexShrink: 0,
+    boxSizing: 'border-box',
+    height: '18px',
+    paddingBlock: 0,
+    paddingInline: tokens.spacing1,
+    color: tokens.muted,
+    backgroundColor: 'transparent',
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: tokens.border,
+    borderRadius: '3px',
+    cursor: 'pointer',
+    fontSize: '11px',
+    lineHeight: '16px',
+    ':hover': { color: tokens.text, borderColor: tokens.accent },
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '1px' }
+  },
   // 与 searchRow 同理：直接子项都要显式允许收缩到列宽。
   searchStatus: { minWidth: 0, margin: 0, color: tokens.muted, fontSize: '12px' },
   searchGroup: { minWidth: 0, marginTop: tokens.spacing1 },
   searchGroupTitle: {
+    // 标题行已由 searchGroupHeader 承担间距，这里去掉自身 margin 避免双重留白。
+    minWidth: 0,
     margin: 0,
-    marginBottom: tokens.spacing1,
     color: tokens.text,
     fontSize: '12px',
     fontWeight: 600,
@@ -362,13 +406,16 @@ export const styles = stylex.create({
     ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '1px' }
   },
   treeButton: {
-    display: 'block',
+    // flex 而非 block：一行现在是「箭头 + 图标 + 文件名」三段，
+    // block 布局下图标无法垂直居中，也会把省略号挤到图标上。
+    display: 'flex',
+    alignItems: 'center',
+    gap: '5px',
     width: '100%',
     textAlign: 'left',
     // 侧边栏已禁止横向滚动，长文件名必须自己以省略号收尾，否则会被直接切掉。
     overflow: 'hidden',
     whiteSpace: 'nowrap',
-    textOverflow: 'ellipsis',
     paddingBlock: tokens.spacing1,
     paddingInline: tokens.spacing2,
     color: tokens.text,
@@ -378,6 +425,23 @@ export const styles = stylex.create({
     borderColor: 'transparent',
     cursor: 'pointer',
     ':hover': { backgroundColor: tokens.elevated }
+  },
+  // 箭头固定宽度：让每一层的文件名左边界对齐，展开/收起时文字不会左右跳动。
+  treeArrow: {
+    display: 'inline-block',
+    width: '10px',
+    flexShrink: 0,
+    color: tokens.muted,
+    fontSize: '10px',
+    lineHeight: '16px',
+    textAlign: 'center'
+  },
+  // 文件名独立一段，省略号只作用在这里，不会把图标一起吃掉。
+  treeLabel: {
+    overflow: 'hidden',
+    whiteSpace: 'nowrap',
+    textOverflow: 'ellipsis',
+    minWidth: 0
   },
   status: {
     display: 'flex',

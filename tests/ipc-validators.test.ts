@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validatePreferences } from '../loadFix/ipc/validators';
+import { validatePreferences, validateReplaceRequest } from '../loadFix/ipc/validators';
 
 // 显示语言走 Preferences 通道：白名单校验放行合法值、允许字段缺失、拒绝非法值。
 describe('偏好设置中的显示语言校验', () => {
@@ -52,5 +52,70 @@ describe('偏好设置中的主题校验', () => {
     for (const theme of ['default', 'solarized', '', 1, null, {}]) {
       expect(() => validatePreferences({ ...base, theme })).toThrow('主题无效');
     }
+  });
+});
+
+// 批量替换走独立 IPC：选项与搜索同源，但多了替换文本与定向文件列表。
+// 这些用例守住「替换真的会写盘」这条链路的入参边界。
+describe('批量替换请求校验', () => {
+  const base = {
+    replaceId: 'r1',
+    rootUri: '/tmp/root',
+    grantId: 'g1',
+    options: { query: 'a', matchCase: false, matchWholeWord: false, useRegex: false, replacement: 'b' }
+  };
+
+  it('接受最小合法请求', () => {
+    expect(() => validateReplaceRequest(base)).not.toThrow();
+  });
+
+  it('允许空替换文本（等价于删除命中内容）', () => {
+    expect(() => validateReplaceRequest({
+      ...base,
+      options: { ...base.options, replacement: '' }
+    })).not.toThrow();
+  });
+
+  it('允许可选的定向文件与排除列表', () => {
+    expect(() => validateReplaceRequest({
+      ...base,
+      fileUris: ['/tmp/root/a.txt'],
+      excludeUris: ['/tmp/root/b.txt']
+    })).not.toThrow();
+  });
+
+  it('拒绝缺失或超长的替换文本', () => {
+    for (const replacement of [undefined, 1, null, 'x'.repeat(4097)]) {
+      expect(() => validateReplaceRequest({
+        ...base,
+        options: { ...base.options, replacement }
+      })).toThrow('替换内容无效');
+    }
+  });
+
+  it('拒绝空查询与非法选项类型', () => {
+    expect(() => validateReplaceRequest({
+      ...base,
+      options: { ...base.options, query: '' }
+    })).toThrow();
+    expect(() => validateReplaceRequest({
+      ...base,
+      options: { ...base.options, matchCase: 'yes' }
+    })).toThrow('搜索选项无效');
+  });
+
+  it('拒绝空的定向文件列表（会变成静默不替换）', () => {
+    expect(() => validateReplaceRequest({ ...base, fileUris: [] })).toThrow('替换文件列表无效');
+  });
+
+  it('拒绝非字符串元素与超量文件', () => {
+    expect(() => validateReplaceRequest({ ...base, fileUris: [1] })).toThrow();
+    const tooMany = Array.from({ length: 501 }, (_, index) => `/tmp/root/${index}.txt`);
+    expect(() => validateReplaceRequest({ ...base, fileUris: tooMany })).toThrow('替换文件列表无效');
+  });
+
+  it('拒绝缺少 grantId 的请求', () => {
+    const { grantId: _grantId, ...withoutGrant } = base;
+    expect(() => validateReplaceRequest(withoutGrant)).toThrow();
   });
 });

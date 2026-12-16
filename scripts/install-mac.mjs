@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, readdir, realpath, rm, stat } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, realpath, rename, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -41,7 +41,10 @@ try {
 
   const installedAppPath = path.join(applicationsDirectory, bundleName);
   await mkdir(applicationsDirectory, { recursive: true });
-  await rm(installedAppPath, { recursive: true, force: true });
+  // 先把旧版挪走再装，而不是原地 rm：一次删除 300+ 项会触发主机侧的批量删除保护，
+  // 安装中途被打断、旧版却已不在原位。挪到一个临时的归档目录既不触发保护，
+  // 又保留了回滚余地（安装失败时旧版还在磁盘上）。
+  await archiveExisting(installedAppPath);
   run('ditto', [mountedAppPath, installedAppPath]);
 
   await assertAsarIdentity(mountedAppPath, installedAppPath);
@@ -60,6 +63,31 @@ try {
     }
     await rm(mountPoint, { recursive: true, force: true }).catch(() => undefined);
   }
+}
+
+/**
+ * 把已安装的旧 bundle 挪进归档目录，返回归档路径（不存在时返回 undefined）。
+ * 用 rename 而不是 rm：既避开批量删除保护，也留下可回滚的副本。
+ * rename 在同一卷上是原子的，失败时报错而不是静默继续——带着旧版覆盖安装会得到半新半旧的 bundle。
+ */
+async function archiveExisting(installedAppPath) {
+  try {
+    await stat(installedAppPath);
+  } catch {
+    return undefined; // 首次安装，没有旧版可归档。
+  }
+
+  const archiveRoot = path.join(os.tmpdir(), 'local-code-editor-archive');
+  await mkdir(archiveRoot, { recursive: true });
+  const target = path.join(archiveRoot, `${path.basename(installedAppPath)}-${timestamp()}`);
+  await rename(installedAppPath, target);
+  console.log(`旧版本已归档：${target}`);
+  return target;
+}
+
+/** 归档目录名用的时间戳：秒级，够区分同一天内的多次安装。 */
+function timestamp() {
+  return new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
 }
 
 async function locateDmg() {

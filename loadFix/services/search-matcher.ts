@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchOptions } from '../../shared/protocol';
+import type { ReplaceOptions, SearchMatch, SearchOptions } from '../../shared/protocol';
 
 const PREVIEW_LIMIT = 300;
 // 与 JS 的 \w 定义一致，用于字面量模式的全字边界判定。
@@ -65,4 +65,46 @@ function buildPreview(line: string): { text: string; truncated: boolean } {
   return line.length > PREVIEW_LIMIT
     ? { text: `${line.slice(0, PREVIEW_LIMIT)}…`, truncated: true }
     : { text: line, truncated: false };
+}
+
+/**
+ * 在一行内做替换，与 createLineMatcher 共用同一份 compilePattern，
+ * 保证「搜到的」与「换掉的」永远是同一批区间（两套正则必然漂移）。
+ *
+ * 语义差异是刻意的：
+ * - 字面量模式原样写入 replacement（$1 不当反向引用，符合用户直觉）；
+ * - 正则模式支持 $& / $1 / $$ 反向引用。
+ * 零宽匹配（^、a*、\b）在搜索里被跳过，这里同样跳过，
+ * 否则 a* 会把空串插到每个字符之间。
+ */
+export function replaceInLine(line: string, options: ReplaceOptions): { text: string; count: number } {
+  if (options.query.length === 0) return { text: line, count: 0 };
+
+  const pattern = compilePattern(options);
+  let count = 0;
+  const replaced = line.replace(pattern, (...args: unknown[]) => {
+    const matched = args[0] as string;
+    // 零宽命中：不计数、不改写，返回原串让引擎自行前进（不会死循环）。
+    if (matched.length === 0) return matched;
+    count += 1;
+    if (!options.useRegex) return options.replacement;
+    return expandReferences(options.replacement, matched, args.slice(1, -2));
+  });
+
+  return { text: count === 0 ? line : replaced, count };
+}
+
+/**
+ * 展开 $& / $1 / $$。不用 String.replace 的字符串形式，
+ * 是因为它无法同时满足「零宽跳过」与「精确计数」；这里手动展开，语义对齐 JS 规范。
+ */
+function expandReferences(replacement: string, matched: string, groups: unknown[]): string {
+  return replacement.replace(/\$(\$|&|\d{1,2})/g, (token, reference: string) => {
+    if (reference === '$') return '$';
+    if (reference === '&') return matched;
+    const index = Number.parseInt(reference, 10);
+    if (index === 0) return matched;
+    const captured = groups[index - 1];
+    return typeof captured === 'string' ? captured : token;
+  });
 }

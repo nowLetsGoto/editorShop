@@ -460,7 +460,7 @@ function GitFileRow({ t, change, actionLabel, actionIcon, busy, onOpenDiff, onAc
         {...stylex.props(styles.gitFileButton)}
         onClick={() => onOpenDiff(change.path, change.staged)}
       >
-        <span {...stylex.props(styles.gitFileIcon)}><FileTypeIcon path={change.path} /></span>
+        <span {...stylex.props(styles.gitFileIcon)}><FileTypeIcon query={{ path: change.path, kind: 'file' }} /></span>
         {/* 名字与目录包一层：这层被 flex 约束在剩余宽度内，名字才敢用 flexShrink:0
             去争「目录先让位」，否则超长名字会直接溢出到右侧状态字母上。 */}
         <span {...stylex.props(styles.gitFileText)}>

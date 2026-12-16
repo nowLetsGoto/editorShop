@@ -9,9 +9,13 @@ import {
   type CustomModel,
   type Preferences
 } from '../../shared/protocol';
+import type { IconThemeSummary } from '../../shared/icon-theme';
+
+/** 读取可用主题列表的依赖；注入而非直接 import 加载器，偏好服务因此不依赖图标实现。 */
+type ListIconThemes = () => Promise<IconThemeSummary[]>;
 
 export class PreferencesService {
-  constructor(private readonly file: string) {}
+  constructor(private readonly file: string, private readonly listIconThemes?: ListIconThemes) {}
 
   async read(): Promise<Preferences> {
     try {
@@ -25,6 +29,7 @@ export class PreferencesService {
         ...value,
         locale: isLocaleId(value.locale) ? value.locale : DEFAULT_LOCALE,
         theme: resolveThemeId(value.theme),
+        iconTheme: await this.resolveIconTheme(value.iconTheme),
         customModels,
         // 默认模型必须指向「此刻真实存在」的模型：直接写死 DEFAULT_MODEL_ID 会丢掉用户的
         // 自定义选择，而原样透传已删除的 id 又会让设置页显示一个空默认项。
@@ -33,6 +38,26 @@ export class PreferencesService {
     } catch {
       // 配置缺失或损坏时回退安全默认值，避免阻塞启动。
       return defaultPreferences;
+    }
+  }
+
+  /**
+   * 图标主题归一：指向「此刻真实存在」的主题才保留，否则回落默认。
+   * 主题是磁盘上的数据，用户可以随时删掉自己投放的主题——留着失效 id 会让文件树
+   * 全部退化成兜底图标，而设置页却显示着一个不存在的选项。
+   */
+  private async resolveIconTheme(themeId: unknown): Promise<string> {
+    if (typeof themeId !== 'string' || !themeId) return defaultPreferences.iconTheme;
+    if (!this.listIconThemes) return themeId;
+
+    try {
+      const available = await this.listIconThemes();
+      // 空列表意味着主题目录暂时读不到（例如首次启动还没解包资源），此时保留用户选择，
+      // 不要把一个有效 id 归一掉——下次启动能读到就又回来了。
+      if (available.length === 0) return themeId;
+      return available.some((theme) => theme.id === themeId) ? themeId : defaultPreferences.iconTheme;
+    } catch {
+      return themeId;
     }
   }
 

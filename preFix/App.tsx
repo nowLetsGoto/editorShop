@@ -16,6 +16,7 @@ import type { OpenResult, SaveOutcome } from '../shared/document';
 import { editorAPI } from './api/editor-api';
 import { DocumentRegistry } from './core/document-registry';
 import { createId } from './core/id';
+import { useLatest } from './core/use-latest';
 import type { CommandEntry } from './core/command-list';
 import type { DocumentController } from './core/document-controller';
 import { ActivityBar, type ActivityItem } from './workbench/ActivityBar';
@@ -44,13 +45,15 @@ import { SplitPane } from './workbench/SplitPane';
 import { isSameOrInside } from './workbench/entry-paths';
 import { IconFiles, IconSearch, IconSettings, IconSourceControl } from './workbench/icons';
 import { Tabs, pickNextActiveUri } from './workbench/Tabs';
+import { IconThemeProvider, useIconThemeLoader } from './workbench/IconThemeProvider';
+import type { IconThemeSummary } from '../shared/icon-theme';
 import { ConfirmDialog } from './workbench/ConfirmDialog';
 import { EditorPane, type RevealTarget } from './workbench/EditorPane';
 import { mainLayoutMode } from './workbench/main-layout';
 import { DocumentWatchManager } from './workbench/document-watch-manager';
 import { decideExternalChange, deletedNotice } from './workbench/external-change';
 import { StatusToast, type ToastMessage } from './workbench/StatusToast';
-import { raw, resolve, tCount, zhT, type Translate } from './i18n/translate';
+import { raw, resolve, tCount, zhT } from './i18n/translate';
 import { useT } from './i18n/I18nProvider';
 import { StatusBar } from './workbench/StatusBar';
 import { AccessibleDialog } from './ui/radix-boundary';
@@ -96,6 +99,20 @@ export function App(): JSX.Element {
   const [toast, setToast] = useState<ToastMessage>();
   const [closingDirty, setClosingDirty] = useState<string>();
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
+  // 图标主题：id 来自偏好，数据由主进程按 id 加载。加载失败时保持 undefined，
+  // 所有图标自动走内置矢量兜底——图标缺失不该影响编辑，更不该报错打断用户。
+  const iconTheme = useIconThemeLoader(preferences.iconTheme, editorAPI.loadIconTheme);
+  // 可用主题列表供设置页下拉。主题文件在应用运行期间不会变，因此只在挂载时取一次。
+  const [iconThemes, setIconThemes] = useState<IconThemeSummary[]>([]);
+  useEffect(() => {
+    let active = true;
+    void editorAPI.listIconThemes()
+      .then((list) => { if (active) setIconThemes(list); })
+      // 取不到列表不阻塞启动：下拉会退化成只剩当前值，图标本身仍走兜底。
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+
   // 设置页签是否出现在标签栏；它不是文档，不进入文档注册表。
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalRequest, setTerminalRequest] = useState<TerminalRequest>();
@@ -233,30 +250,19 @@ export function App(): JSX.Element {
   };
 
   // 订阅只建立一次，但回调用到的 t / showToast / applyOpenSelection 会随语言与状态更新。
-  // 放进 ref 并每次渲染刷新，避免闭包冻结在挂载那一刻（与下方 keyHandlerRef 同一手法）。
-  const openDroppedHandlersRef = useRef<{
-    apply: (selection: { uri: string; grantId: string }, kind: 'file' | 'directory') => Promise<void>;
-    notice: (text: string) => void;
-    toast: (text: string) => void;
-    t: Translate;
-  }>({
-    apply: async () => undefined,
-    notice: () => undefined,
-    toast: () => undefined,
-    t: zhT
-  });
-  openDroppedHandlersRef.current = {
+  // 用 useLatest 提升成稳定引用，避免闭包冻结在挂载那一刻（与下方 keyHandler 同一手法）。
+  const openDropped = useLatest({
     apply: applyOpenSelection,
     notice: setNotice,
     toast: showToast,
     t
-  };
+  });
 
   useEffect(() => {
     // 必须先订阅、再握手：主进程收到 rendererReady 才投递冷启动时缓存的拖放路径，
     // 顺序颠倒会让第一批拖放没有监听者而永久丢失。
     const unsubscribe = editorAPI.onOpenDropped((payload) => {
-      const handlers = openDroppedHandlersRef.current;
+      const handlers = openDropped.current;
       void handlers.apply(payload, payload.kind).catch((error: unknown) => {
         handlers.notice(errorMessage(error, handlers.t('notice.openDroppedFailed')));
       });
@@ -564,6 +570,13 @@ export function App(): JSX.Element {
     const hasDirty = registry.all().some((document) => isSameOrInside(uri, document.uri) && document.dirty);
     return hasDirty ? t('notice.dirtyDeleteBlocked') : undefined;
   };
+
+  // 搜索面板的替换会写盘：把这些有未保存修改的文档路径交给它，
+  // 由主进程在写盘前排除，否则编辑器里的改动会在下一次自动保存时覆盖替换结果。
+  const dirtyUris = useMemo(
+    () => documents.filter((document) => document.dirty).map((document) => document.uri),
+    [documents]
+  );
 
   const openSearchResult = async (uri: string, line: number, column: number): Promise<void> => {
     if (!root) return;
@@ -916,17 +929,15 @@ export function App(): JSX.Element {
     };
   }, [gitRoot?.uri, gitRoot?.grantId, preferences.gitBlameInline, active?.uri, snapshotBlameUri]);
 
-  // 快捷键订阅只建一次，处理函数通过 ref 拿最新闭包，避免每次渲染重挂监听。
-  const keyHandlerRef = useRef<(event: KeyboardEvent) => void>(() => undefined);
-  keyHandlerRef.current = (event: KeyboardEvent): void => {
-    if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'p') {
-      event.preventDefault();
-      setPaletteOpen((open) => !open);
-    }
-  };
-
+  // 快捷键订阅只建一次：处理函数只用 setPaletteOpen（useState 的 setter，引用稳定），
+  // 闭包里没有会过期的状态，因此不需要再套一层 ref。
   useEffect(() => {
-    const listener = (event: KeyboardEvent): void => keyHandlerRef.current(event);
+    const listener = (event: KeyboardEvent): void => {
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'p') {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
     window.addEventListener('keydown', listener);
     return () => window.removeEventListener('keydown', listener);
   }, []);
@@ -1013,11 +1024,14 @@ export function App(): JSX.Element {
   );
 
   return (
-    // data-theme 供无法走 StyleX 的全局 CSS 做亮色适配（见 styles/global.css）。
-    <div
-      {...stylex.props(styles.root, themeClasses[resolvedTheme], resolvedTheme === 'light' && styles.rootLight)}
-      data-theme={resolvedTheme}
-    >
+    // 图标主题 Provider 包在最外层：文件树、标签页、Git 面板都在它下面，
+    // 只在这一处注入，三个渲染点自动拿到同一个主题，不会出现「一部分换了一部分没换」。
+    <IconThemeProvider theme={iconTheme}>
+      {/* data-theme 供无法走 StyleX 的全局 CSS 做亮色适配（见 styles/global.css）。 */}
+      <div
+        {...stylex.props(styles.root, themeClasses[resolvedTheme], resolvedTheme === 'light' && styles.rootLight)}
+        data-theme={resolvedTheme}
+      >
       <div {...stylex.props(styles.body)}>
         <ActivityBar items={activityItems} footerItems={footerItems} />
         <SplitPane
@@ -1030,6 +1044,7 @@ export function App(): JSX.Element {
                   <SearchPanel
                     rootUri={root.uri}
                     grantId={root.grantId}
+                    dirtyUris={dirtyUris}
                     onOpen={(uri, line, column) => void openSearchResult(uri, line, column)}
                   />
                 ) : (
@@ -1115,6 +1130,8 @@ export function App(): JSX.Element {
                     <SettingsPage
                       preferences={preferences}
                       onChange={updatePreferences}
+                      // 图标主题列表由 App 取好后注入：设置页本身不发 IPC。
+                      iconThemes={iconThemes}
                       // 模型增删的反馈走非阻塞 Toast：设置页不该因为一次保存而弹窗打断。
                       onNotice={showToast}
                     />
@@ -1210,7 +1227,8 @@ export function App(): JSX.Element {
       >
         <p>{notice}</p>
       </AccessibleDialog>
-    </div>
+      </div>
+    </IconThemeProvider>
   );
 }
 

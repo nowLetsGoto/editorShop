@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DirectoryEntry } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
+import { useLatest } from '../core/use-latest';
 import { useT } from '../i18n/I18nProvider';
 import { msg, raw, type Message } from '../i18n/translate';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -38,8 +39,11 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   const rows = useMemo(() => buildTreeRows(entries, expanded), [entries, expanded]);
   const rootUri = root?.uri;
   const grantId = root?.grantId;
+  // 上游传的是内联箭头，每次渲染都是新引用。它只在读目录失败时用，
+  // 不该因为 App 重渲染（例如打开文件）就重跑下面的 effect —— 那会清空展开态。
+  const notify = useLatest(onNotice);
 
-  // 根目录变化时重新读取；展开态与临时 UI 状态一并清空，避免残留到新文件夹。
+  // 仅在「根目录换了」时重读并重置展开态；组件自身重渲染不进入这里。
   useEffect(() => {
     setEntries([]);
     setExpanded(new Map());
@@ -52,10 +56,10 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     void editorAPI.readDirectory({ uri: rootUri, grantId }).then((page) => {
       if (!cancelled) setEntries(page.entries);
     }).catch((error: unknown) => {
-      if (!cancelled) onNotice(errorMessage(error, msg('explorer.readDirFailed')));
+      if (!cancelled) notify.current(errorMessage(error, msg('explorer.readDirFailed')));
     });
     return () => { cancelled = true; };
-  }, [rootUri, grantId, onNotice]);
+  }, [rootUri, grantId]);
 
   const refreshDirectory = async (parentUri: string): Promise<void> => {
     if (!root) return;

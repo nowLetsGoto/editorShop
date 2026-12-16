@@ -1,9 +1,19 @@
-import { describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defaultPreferences, type Preferences } from '../shared/protocol';
-import { SettingsPage } from '../preFix/workbench/SettingsPage';
+import type { SettingsPage as SettingsPageComponent } from '../preFix/workbench/SettingsPage';
 import { I18nProvider } from '../preFix/i18n/I18nProvider';
 import { BUILTIN_MODELS } from '../preFix/workbench/model-catalog';
+
+// 工程无 jsdom：只验证静态结构与无障碍语义。
+// SettingsPage → editor-api 在模块顶层读 window.editorAPI（图标主题列表要调 IPC），
+// SSR 下没有 window，必须先补一个空壳再动态导入——与 git-panel.test.tsx 同一手法。
+let SettingsPage!: typeof SettingsPageComponent;
+
+beforeAll(async () => {
+  (globalThis as { window?: unknown }).window = { editorAPI: { listIconThemes: async () => [] } };
+  ({ SettingsPage } = await import('../preFix/workbench/SettingsPage'));
+});
 
 const render = (preferences: Preferences = defaultPreferences): string => renderToStaticMarkup(
   <SettingsPage preferences={preferences} onChange={() => undefined} />

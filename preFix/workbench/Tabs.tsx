@@ -1,6 +1,7 @@
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
 import { IconClose } from './icons';
+import { FileTypeIcon } from './FileTypeIcon';
 import { useT } from '../i18n/I18nProvider';
 
 // 页签只认「一个 uri + 一个标题」，不关心背后是磁盘文件还是差异快照：
@@ -36,6 +37,9 @@ export function Tabs({ items, activeUri, onSelect, onClose }: {
               onSelect(item.uri);
             }}
           >
+            {/* 设置页等非文件页签的 uri 是自定义协议（settings://page），
+                解析不出图标时组件自己走兜底，这里不需要判断。 */}
+            <FileTypeIcon query={{ path: item.uri, kind: 'file' }} />
             <span {...stylex.props(styles.tabLabel)}>{item.title}{item.dirty ? ' •' : ''}</span>
             {/* 关闭按钮不能嵌在标签按钮里（button 套 button 是非法 HTML），所以标签本身是 div role=tab。 */}
             <button

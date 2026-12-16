@@ -10,6 +10,7 @@ import {
   type TabSize,
   type ThemeId
 } from '../../shared/protocol';
+import type { IconThemeSummary } from '../../shared/icon-theme';
 import { styles } from '../styles/workbench.stylex';
 import { LOCALE_LABELS, type MessageKey } from '../i18n/messages';
 import { useT } from '../i18n/I18nProvider';
@@ -112,11 +113,16 @@ interface ModelRow {
  * 设置页签：左侧分类导航（标题 + 搜索框 + 分组菜单）+ 右侧设置内容。
  * 只收集用户输入并上报整份偏好；不自己发 IPC、不自己存状态。
  */
-export function SettingsPage({ preferences, onChange, onNotice, initialSection = 'general' }: {
+export function SettingsPage({ preferences, onChange, onNotice, initialSection = 'general', iconThemes = [] }: {
   preferences: Preferences;
   onChange: (next: Preferences) => void;
   /** 可选提示回调：不传时（例如 SSR 测试）操作静默成功，避免组件依赖 Toast 才能渲染。 */
   onNotice?: (message: string) => void;
+  /**
+   * 可用图标主题。由上层（App）通过 IPC 取好后注入，本组件不自己发请求——
+   * 设置页的职责只有「收集输入并上报」，发 IPC 会让它无法在 SSR 与测试里渲染。
+   */
+  iconThemes?: IconThemeSummary[];
   /**
    * 初始页签。生产环境固定从「通用」进入（用户从齿轮打开设置时的心智默认），
    * 只有测试需要直接渲染某个分类时才会传别的值。
@@ -138,7 +144,7 @@ export function SettingsPage({ preferences, onChange, onNotice, initialSection =
   );
 
   // 设置项每次渲染按当前语言构造（仅 8 项，开销可忽略），这样搜索过滤与界面文案同源。
-  const items = buildSettingItems(t, preferences, onChange);
+  const items = buildSettingItems(t, preferences, onChange, iconThemes);
   const keyword = query.trim().toLowerCase();
   const visibleGroups = SETTING_GROUPS
     .map((group) => ({
@@ -557,7 +563,8 @@ function ModelTableRow({ row, isDefault, menuOpen, onToggleMenu, onSetDefault, o
 function buildSettingItems(
   t: Translate,
   preferences: Preferences,
-  onChange: (next: Preferences) => void
+  onChange: (next: Preferences) => void,
+  iconThemes: IconThemeSummary[] = []
 ): SettingItem[] {
   return [
     {
@@ -573,6 +580,29 @@ function buildSettingItems(
           onChange={(event) => onChange({ ...preferences, theme: event.target.value as ThemeId })}
         >
           {THEME_IDS.map((id) => <option key={id} value={id}>{t(THEME_LABELS[id])}</option>)}
+        </select>
+      )
+    },
+    {
+      id: 'setting-icon-theme',
+      group: 'basic',
+      title: t('settings.iconTheme'),
+      hint: t('settings.iconThemeHint'),
+      control: (
+        <select
+          id="setting-icon-theme"
+          {...stylex.props(styles.settingsControl)}
+          value={preferences.iconTheme}
+          onChange={(event) => onChange({ ...preferences, iconTheme: event.target.value })}
+          // 列表还没拉回来时禁用：空下拉里点不出任何东西，只会让人以为坏了。
+          disabled={iconThemes.length === 0}
+        >
+          {/* 当前值不在列表里时也要能显示出来，否则 select 会静默跳到第一项，
+              用户会以为设置被改了。 */}
+          {iconThemes.length === 0 && <option value={preferences.iconTheme}>{preferences.iconTheme}</option>}
+          {iconThemes.map((theme) => (
+            <option key={theme.id} value={theme.id}>{theme.name}</option>
+          ))}
         </select>
       )
     },

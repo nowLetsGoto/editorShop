@@ -1,4 +1,4 @@
-import type { SearchMatch, SearchOutcome } from '../../shared/protocol';
+import type { ReplaceOutcome, SearchMatch, SearchOutcome } from '../../shared/protocol';
 import type { Translate } from '../i18n/translate';
 
 /** 汇总搜索结果文案；t 由面板传入，保证结果摘要跟随当前语言。 */
@@ -23,4 +23,27 @@ export function describeOutcome(outcome: SearchOutcome, t: Translate): string {
 export function canHighlight(match: SearchMatch, previewLength: number): boolean {
   const visibleLength = match.previewTruncated ? previewLength - 1 : previewLength;
   return match.column + match.length <= visibleLength;
+}
+
+/**
+ * 替换结果的汇总文案。必须把「有意跳过的未保存文档」和「失败项」分别说清楚：
+ * 前者是保护性跳过，后者是真的没改成，混为一谈会让用户误以为全都替换成功了。
+ */
+export function describeReplaceOutcome(outcome: ReplaceOutcome, t: Translate): string {
+  let text = t('search.replaceSummary', {
+    files: outcome.files.length,
+    matches: outcome.totalReplacements
+  });
+
+  if (outcome.skippedDirty > 0) text += t('search.replaceSummaryDirty', { count: outcome.skippedDirty });
+  if (outcome.failures.length > 0) text += t('search.replaceSummaryFailed', { count: outcome.failures.length });
+  if (outcome.truncated) text += t('search.replaceSummaryTruncated');
+
+  const { binary, tooLarge, unreadable } = outcome.skipped;
+  const skipped = binary + tooLarge + unreadable;
+  if (skipped > 0) {
+    text += t('search.summarySkipped', { skipped, binary, tooLarge, unreadable });
+  }
+
+  return text;
 }

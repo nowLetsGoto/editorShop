@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { realpathSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +17,7 @@ import {
   readGitGraph,
   readGitLog,
   readGitStatus,
+  resolveGitDirectories,
   stageGitPaths,
   unstageGitPaths
 } from '../loadFix/services/git-service';
@@ -490,5 +492,36 @@ describe('打开仓库子目录', () => {
     await stageGitPaths(subdirectory, ['packages/app/main.ts']);
     const staged = await readGitStatus(subdirectory);
     expect(staged.changes).toEqual([{ path: 'packages/app/main.ts', kind: 'added', staged: true }]);
+  });
+});
+
+describe('resolveGitDirectories', () => {
+  it('returns the absolute .git directory for a plain repository', async () => {
+    const repository = await makeRepository();
+
+    // 普通仓库里 common dir 与 git dir 是同一个，两个字段都指向它。
+    // git 给的永远是真实路径：临时目录在 macOS 上经 /var → /private/var 符号链接，比较前先归一。
+    const directories = await resolveGitDirectories(repository);
+
+    const expected = path.join(realpathSync(repository), '.git');
+    expect(directories?.gitDir).toBe(expected);
+    expect(directories?.commonDir).toBe(expected);
+  });
+
+  it('resolves to a subdirectory root back to the containing repository', async () => {
+    const repository = await makeRepository();
+    const subdirectory = path.join(repository, 'packages', 'app');
+    await mkdir(subdirectory, { recursive: true });
+
+    // 打开子目录时，监视目标仍应是仓库的 .git，而不是子目录里的假想 .git。
+    const directories = await resolveGitDirectories(subdirectory);
+
+    expect(directories?.gitDir).toBe(path.join(realpathSync(repository), '.git'));
+  });
+
+  it('returns undefined instead of throwing for a non-repository folder', async () => {
+    const directory = await makeDirectory();
+
+    await expect(resolveGitDirectories(directory)).resolves.toBeUndefined();
   });
 });

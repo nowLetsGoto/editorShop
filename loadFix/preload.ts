@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { DiskStamp, OpenResult, SaveOutcome, SaveRequest } from '../shared/document';
+import type { IconTheme, IconThemeSummary } from '../shared/icon-theme';
 import type {
   ClipboardText,
   CopyEntryPathRequest,
@@ -27,10 +28,13 @@ import type {
   GitRootRequest,
   GitShowRequest,
   GitStatus,
+  GitWatchEvent,
   OpenDroppedPayload,
   OpenSelection,
   Preferences,
   RenameEntryRequest,
+  ReplaceOutcome,
+  ReplaceRequest,
   SaveSelection,
   SearchOutcome,
   SearchRequest,
@@ -59,6 +63,7 @@ const api = {
   unwatch: (watchId: string): Promise<void> => ipcRenderer.invoke('editor.unwatch', watchId),
   search: (payload: SearchRequest): Promise<SearchOutcome> => ipcRenderer.invoke('editor.search', payload),
   cancelSearch: (searchId: string): Promise<void> => ipcRenderer.invoke('editor.cancelSearch', { searchId }),
+  replace: (payload: ReplaceRequest): Promise<ReplaceOutcome> => ipcRenderer.invoke('editor.replace', payload),
   revealEntry: (payload: EntryRef): Promise<void> => ipcRenderer.invoke('editor.revealEntry', payload),
   renameEntry: (payload: RenameEntryRequest): Promise<{ uri: string }> =>
     ipcRenderer.invoke('editor.renameEntry', payload),
@@ -70,11 +75,37 @@ const api = {
   readPreferences: (): Promise<Preferences> => ipcRenderer.invoke('editor.readPreferences'),
   writePreferences: (preferences: Preferences): Promise<void> =>
     ipcRenderer.invoke('editor.writePreferences', preferences),
+  listIconThemes: (): Promise<IconThemeSummary[]> => ipcRenderer.invoke('editor.listIconThemes'),
+  loadIconTheme: (themeId: string): Promise<IconTheme | null> =>
+    ipcRenderer.invoke('editor.loadIconTheme', themeId),
   readClipboardText: (): Promise<ClipboardText> => ipcRenderer.invoke('editor.readClipboardText'),
   writeClipboardText: (payload: ClipboardText): Promise<void> =>
     ipcRenderer.invoke('editor.writeClipboardText', payload),
   gitStatus: (payload: GitRootRequest): Promise<GitStatus> =>
     ipcRenderer.invoke('editor.gitStatus', payload),
+  /** 订阅仓库变化；返回取消订阅函数（内部会调用 editor.unwatch）。 */
+  gitWatch(payload: GitRootRequest, listener: (status: GitStatus) => void): () => void {
+    let watchId: string | undefined;
+    let disposed = false;
+    let remove: (() => void) | undefined;
+    void ipcRenderer.invoke('editor.gitWatch', payload).then((id: string) => {
+      // 订阅还没建立就已经被取消（窗口切了根目录）：立刻把它退掉，别留下孤儿监视器。
+      if (disposed) {
+        void ipcRenderer.invoke('editor.unwatch', id).catch(() => undefined);
+        return;
+      }
+      watchId = id;
+      const channel = `editor.gitChanged.${id}`;
+      const callback = (_event: Electron.IpcRendererEvent, value: GitWatchEvent): void => listener(value.status);
+      ipcRenderer.on(channel, callback);
+      remove = () => ipcRenderer.removeListener(channel, callback);
+    }).catch(() => undefined);
+    return () => {
+      disposed = true;
+      remove?.();
+      if (watchId) void ipcRenderer.invoke('editor.unwatch', watchId).catch(() => undefined);
+    };
+  },
   gitDiff: (payload: GitDiffRequest): Promise<GitDiffResult> =>
     ipcRenderer.invoke('editor.gitDiff', payload),
   gitFileDiff: (payload: GitFileDiffRequest): Promise<GitFileDiff> =>
@@ -93,8 +124,7 @@ const api = {
   gitCommitFileSides: (payload: GitCommitFileSidesRequest): Promise<GitFileDiff> =>
     ipcRenderer.invoke('editor.gitCommitFileSides', payload),
   gitStage: (payload: GitPathsRequest): Promise<void> =>
-    ipcRenderer.invoke('editor.gitStage', payload),
-  gitUnstage: (payload: GitPathsRequest): Promise<void> =>
+    ipcRenderer.invoke('editor.gitStage', payload),  gitUnstage: (payload: GitPathsRequest): Promise<void> =>
     ipcRenderer.invoke('editor.gitUnstage', payload),
   gitDiscard: (payload: GitPathsRequest): Promise<void> =>
     ipcRenderer.invoke('editor.gitDiscard', payload),

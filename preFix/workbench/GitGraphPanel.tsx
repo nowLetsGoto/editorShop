@@ -370,7 +370,7 @@ function GraphRow({ t, row, graphWidth, busy, expanded, copied, files, filesErro
                 {...stylex.props(styles.gitGraphFile)}
                 onClick={() => onOpenFile(node.hash, file.path)}
               >
-                <span {...stylex.props(styles.gitFileIcon)}><FileTypeIcon path={file.path} /></span>
+                <span {...stylex.props(styles.gitFileIcon)}><FileTypeIcon query={{ path: file.path, kind: 'file' }} /></span>
                 <span {...stylex.props(styles.gitFileText)}>
                   <span {...stylex.props(styles.gitFileName)}>{fileName(file.path)}</span>
                 </span>

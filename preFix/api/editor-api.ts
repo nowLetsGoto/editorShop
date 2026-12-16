@@ -1,4 +1,5 @@
 import type { DiskStamp, OpenResult, SaveOutcome, SaveRequest } from '../../shared/document';
+import type { IconTheme, IconThemeSummary } from '../../shared/icon-theme';
 import type {
   ClipboardText,
   CopyEntryPathRequest,
@@ -30,6 +31,8 @@ import type {
   OpenSelection,
   Preferences,
   RenameEntryRequest,
+  ReplaceOutcome,
+  ReplaceRequest,
   SaveSelection,
   SearchOutcome,
   SearchRequest,
@@ -53,6 +56,8 @@ export interface RendererEditorAPI {
   unwatch(watchId: string): Promise<void>;
   search(payload: SearchRequest): Promise<SearchOutcome>;
   cancelSearch(searchId: string): Promise<void>;
+  /** 批量替换：写盘操作，失败项与成功项一并回传，不做跨文件回滚。 */
+  replace(payload: ReplaceRequest): Promise<ReplaceOutcome>;
   revealEntry(payload: EntryRef): Promise<void>;
   renameEntry(payload: RenameEntryRequest): Promise<{ uri: string }>;
   trashEntry(payload: EntryRef): Promise<void>;
@@ -60,9 +65,12 @@ export interface RendererEditorAPI {
   transferEntry(payload: TransferEntryRequest): Promise<{ uri: string }>;
   readPreferences(): Promise<Preferences>;
   writePreferences(preferences: Preferences): Promise<void>;
+  listIconThemes(): Promise<IconThemeSummary[]>;
+  loadIconTheme(themeId: string): Promise<IconTheme | null>;
   readClipboardText(): Promise<ClipboardText>;
   writeClipboardText(payload: ClipboardText): Promise<void>;
   gitStatus(payload: GitRootRequest): Promise<GitStatus>;
+  gitWatch(payload: GitRootRequest, listener: (status: GitStatus) => void): () => void;
   gitDiff(payload: GitDiffRequest): Promise<GitDiffResult>;
   gitFileDiff(payload: GitFileDiffRequest): Promise<GitFileDiff>;
   gitLog(payload: GitLogRequest): Promise<GitLogResult>;

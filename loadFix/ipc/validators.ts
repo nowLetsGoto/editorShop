@@ -21,8 +21,10 @@ import type {
   GitRevealRequest,
   GitRootRequest,
   GitShowRequest,
+  GitWatchRequest,
   Preferences,
   RenameEntryRequest,
+  ReplaceRequest,
   SearchRequest,
   TerminalCreateRequest,
   TerminalResizeRequest,
@@ -80,8 +82,44 @@ export function validateSearchRequest(value: unknown): asserts value is SearchRe
   }
 }
 
-export function validateEntryRef(value: unknown): asserts value is EntryRef {
+// 批量替换：选项与搜索同源，额外校验替换文本与可选的定向文件列表。
+// 上限一律显式给出：替换会真写磁盘，越大的批量越需要提前挡住异常输入。
+export function validateReplaceRequest(value: unknown): asserts value is ReplaceRequest {
   validateObject(value);
+  validateString(value.replaceId, 128);
+  validateString(value.rootUri);
+  // 写盘操作必须有授权凭据：缺了它 router 的 grants.assert 会拿到 undefined，
+  // 校验阶段就该挡住，而不是把无效请求交给授权层。
+  validateString(value.grantId, 128);
+
+  validateObject(value.options);
+  validateString(value.options.query, 4096);
+  if (typeof value.options.matchCase !== 'boolean' ||
+      typeof value.options.matchWholeWord !== 'boolean' ||
+      typeof value.options.useRegex !== 'boolean') {
+    throw new Error('搜索选项无效');
+  }
+  // 替换文本允许空串（删除命中内容），因此不能用 validateString 的非空判定。
+  if (typeof value.options.replacement !== 'string' || value.options.replacement.length > 4096) {
+    throw new Error('替换内容无效');
+  }
+
+  if (value.fileUris !== undefined) {
+    if (!Array.isArray(value.fileUris) || value.fileUris.length === 0 || value.fileUris.length > 500) {
+      throw new Error('替换文件列表无效');
+    }
+    for (const uri of value.fileUris) validateString(uri);
+  }
+
+  if (value.excludeUris !== undefined) {
+    if (!Array.isArray(value.excludeUris) || value.excludeUris.length > 500) {
+      throw new Error('排除文件列表无效');
+    }
+    for (const uri of value.excludeUris) validateString(uri);
+  }
+}
+
+export function validateEntryRef(value: unknown): asserts value is EntryRef {  validateObject(value);
   validateEntryFields(value);
 }
 
@@ -137,6 +175,16 @@ export function validatePreferences(value: unknown): asserts value is Preference
   if (autoSave !== 'onBlur' && autoSave !== 'off') throw new Error('自动保存设置无效');
   // locale 允许字段缺失（前向兼容旧配置），但拒绝白名单之外的取值。
   if (value.locale !== undefined && !isLocaleId(value.locale)) throw new Error('显示语言无效');
+  // 图标主题 id 同样允许缺失；出现时只能是一个普通标识符，不允许路径分隔符——
+  // 它最终会参与拼主题目录，带分隔符就可能指向别的目录。
+  if (value.iconTheme !== undefined) {
+    if (typeof value.iconTheme !== 'string' || !value.iconTheme || value.iconTheme.length > 64) {
+      throw new Error('图标主题无效');
+    }
+    if (value.iconTheme.includes('/') || value.iconTheme.includes('\\') || value.iconTheme.includes('\0')) {
+      throw new Error('图标主题无效');
+    }
+  }
   // 模型相关字段同样允许缺失（旧配置），出现时必须逐项合法。
   if (value.customModels !== undefined) validateCustomModels(value.customModels);
   if (value.defaultModelId !== undefined && typeof value.defaultModelId !== 'string') {
@@ -222,6 +270,11 @@ export function validateGitDiffRequest(value: unknown): asserts value is GitDiff
   const request = value as GitDiffRequest;
   validateString(request.path, 4096);
   if (typeof request.staged !== 'boolean') throw new Error('diff 类型无效');
+}
+
+export function validateGitWatchRequest(value: unknown): asserts value is GitWatchRequest {
+  // 订阅只在别人的改动后被动收到状态，不写仓库，因此与读操作同一套校验。
+  validateGitRootRequest(value);
 }
 
 export function validateGitFileDiffRequest(value: unknown): asserts value is GitFileDiffRequest {

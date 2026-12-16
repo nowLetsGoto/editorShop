@@ -103,6 +103,28 @@ export async function readGitStatus(root: string): Promise<GitStatus> {
   }
 }
 
+/**
+ * 监视用的 git 目录：索引、HEAD、refs 全在这里面，任何一次 add/commit/push 都会碰它们。
+ * 非仓库不是故障——返回 undefined，让调用方退化成「盯住工作区根目录，等 git init 出现」。
+ * worktree 与 submodule 的 refs 放在 common dir 里，两个都要给。
+ */
+export async function resolveGitDirectories(root: string): Promise<{ gitDir: string; commonDir: string } | undefined> {
+  let cwd: string;
+  try {
+    cwd = await resolveCwd(root);
+  } catch (error) {
+    if (error instanceof GitNotRepositoryError) return undefined;
+    throw error;
+  }
+  // 空仓库（尚无首个提交）也能拿到 --absolute-git-dir：它只要求 .git 存在。
+  const gitDir = (await run(cwd, ['rev-parse', '--absolute-git-dir'], [128])).stdout.trim();
+  if (!gitDir) return undefined;
+  // --git-common-dir 可能是相对路径（普通仓库下就是 ".git"），要按 cwd 展开成绝对路径。
+  const common = (await run(cwd, ['rev-parse', '--git-common-dir'], [128])).stdout.trim();
+  const commonDir = common ? (path.isAbsolute(common) ? common : path.resolve(cwd, common)) : gitDir;
+  return { gitDir, commonDir };
+}
+
 export async function revealGitPath(root: string, filePath: string): Promise<void> {
   const cwd = await resolveCwd(root);
   const safe = requirePath(filePath);
