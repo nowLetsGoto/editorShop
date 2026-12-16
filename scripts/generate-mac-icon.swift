@@ -38,8 +38,9 @@ func color(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> NSColor {
     NSColor(calibratedRed: r, green: g, blue: b, alpha: 1)
 }
 
-let ink = color(0.10, 0.11, 0.13)
-let gold = color(0.86, 0.62, 0.24)
+let ink = color(0.08, 0.09, 0.11)
+// 金色加深：浅金在 Dock 的 64px 显示下会被抗锯齿冲淡成近乎白色。
+let gold = color(0.70, 0.42, 0.08)
 let paper = color(1, 1, 1)
 let hairline = color(0.87, 0.88, 0.90)
 
@@ -52,26 +53,26 @@ let cubeLeftBottom = NSPoint(x: 224, y: 674)
 let cubeRightBottom = NSPoint(x: 800, y: 674)
 let cubeBottom = NSPoint(x: 512, y: 846)
 
-// 网络节点：从立方体中心交汇点向下展开，与参考图一致 ——
+// 网络节点：七个节点围绕立方体中心 (512, 502) 上下对称展开，垂直居中。
 // 顶部 1 个、上排 2 个、中心 1 个、下排 2 个、底部 1 个。
+// 展开范围占立方体宽度约 56%，足够撑起盒子，又不越出两侧竖棱。
 let network = [
+    NSPoint(x: 512, y: 300),
+    NSPoint(x: 350, y: 380),
+    NSPoint(x: 674, y: 380),
     NSPoint(x: 512, y: 502),
-    NSPoint(x: 394, y: 584),
-    NSPoint(x: 630, y: 584),
-    NSPoint(x: 512, y: 650),
-    NSPoint(x: 394, y: 724),
-    NSPoint(x: 630, y: 724),
-    NSPoint(x: 512, y: 790)
+    NSPoint(x: 350, y: 625),
+    NSPoint(x: 674, y: 625),
+    NSPoint(x: 512, y: 705)
 ]
 
-// 密集三角网：参考图里连线互相交叉，但不做完全图，
-// 否则 16pt 下会糊成一整块金色。
+// 只连结构边，不画交叉对角线：交叉线在小尺寸下会叠成一团糊影。
+// 七节点连成上下两个梯形 + 中轴 + 底部收口，网络关系仍然清楚。
 let networkEdges: [(Int, Int)] = [
-    (0, 1), (0, 2), (0, 3), (0, 4), (0, 5),
-    (1, 2), (1, 3), (1, 4), (1, 5),
-    (2, 3), (2, 4), (2, 5),
-    (3, 4), (3, 5), (3, 6),
-    (4, 5), (4, 6), (5, 6)
+    (0, 1), (0, 2),        // 顶点到上排
+    (1, 2), (1, 4), (2, 5), // 上横线 + 两侧竖边
+    (3, 1), (3, 2), (3, 4), (3, 5), // 中心到四个角
+    (4, 5), (4, 6), (5, 6)  // 下横线 + 底部收口
 ]
 
 func line(_ a: NSPoint, _ b: NSPoint, color: NSColor, width: CGFloat) {
@@ -128,93 +129,64 @@ for (filename, size, points) in representations {
     // 但补偿过头会让小尺寸下线框挤成实心色块，所以小尺寸走阶梯式上限。
     let compensation: CGFloat
     switch points {
-    case ...16: compensation = 2.6
-    case ...32: compensation = 2.0
-    case ...128: compensation = 1.8
+    case ...16: compensation = 2.0
+    case ...32: compensation = 1.7
+    case ...128: compensation = 1.05
     default: compensation = 1
     }
 
-    // 基准线宽按图元缩放同步收细；小尺寸不缩放，用较粗的基准保证可辨识度。
-    let artBase: CGFloat = points <= 32 ? 13 : 9
+    // 图元保持完整尺寸，占底板约 72%：外部底板缩到标准大小后，
+    // 内部图案必须够丰满，否则图标会显得空荡荡。
+    let artBase: CGFloat = 17
+    // 图元微缩到 0.9：完整尺寸时立方体顶点几乎贴到圆角底板边缘，
+    // 留一点呼吸空间后，在 Dock 里仍显丰满，但不会顶到边。
+    let artScale: CGFloat = 0.9
     let cubeWidth = artBase * compensation
-    let networkWidth = artBase * 0.55 * compensation
-    let nodeRadius = artBase * 0.78 * compensation
+    let networkWidth = artBase * 0.58 * compensation
+    let nodeRadius = artBase * 0.66 * compensation
 
     paper.setFill()
     NSRect(x: 0, y: 0, width: 1024, height: 1024).fill()
 
-    // 圆角白底 + 一圈极淡描边：没有底板时，白色图标在浅色壁纸上会消失。
-    let tile = NSBezierPath(roundedRect: NSRect(x: 52, y: 52, width: 920, height: 920),
-                            xRadius: 210, yRadius: 210)
+    // 圆角白底收缩到 800/1024 ≈ 78%：macOS 系统图标的内容区就是这个比例，
+    // 系统还会再套一层边距与圆角蒙版。底板画太大，Dock 里就会比别的应用大一圈。
+    let tile = NSBezierPath(roundedRect: NSRect(x: 112, y: 112, width: 800, height: 800),
+                            xRadius: 180, yRadius: 180)
     paper.setFill()
     tile.fill()
     hairline.setStroke()
     tile.lineWidth = 5
     tile.stroke()
 
-    // 图元围绕画布中心整体缩小：参考图里立方体只占画面约三分之一，
-    // 直接按原尺寸画到图标里会撑满整个底板，在 Dock 里显得又大又挤。
-    // 16/32pt 不缩放：图元缩到 0.62 后只有约 9px 宽，线框会退化成一两个
-    // 亚像素被抗锯齿抹成浅灰（实测最深像素只有 #AAA）。小尺寸要保证可辨识度，
-    // 宁可让图元占满底板，也不能糊成一团淡影。
-    let artScale: CGFloat = points <= 32 ? 1 : 0.62
+    // 所有尺寸都用同一套图元、同一套几何：图案绝不随尺寸改变。
+    // 清晰度靠的是每个尺寸独立绘制并补偿线宽，而不是砍掉细节。
     graphics.saveGState()
     graphics.translateBy(x: 512, y: 512)
     graphics.scaleBy(x: artScale, y: artScale)
     graphics.translateBy(x: -512, y: -512)
 
-    // 16/32pt 只画外六边形轮廓：内部的「中心交点→底点」竖棱在 32px 下
-    // 会和金色网络重叠成一坨，去掉后反而更像一个通透的线框盒子。
-    let outlineOnly = points <= 32
-    if outlineOnly {
-        polygon([cubeTop, cubeRight, cubeRightBottom, cubeBottom, cubeLeftBottom, cubeLeft],
-                color: ink, width: cubeWidth)
-    } else {
-        // 立方体线框：顶面菱形、两条外侧竖棱、底部两条棱、中央竖棱。
-        polygon([cubeTop, cubeLeft, cubeCenter, cubeRight], color: ink, width: cubeWidth)
-        line(cubeLeft, cubeLeftBottom, color: ink, width: cubeWidth)
-        line(cubeRight, cubeRightBottom, color: ink, width: cubeWidth)
-        line(cubeLeftBottom, cubeBottom, color: ink, width: cubeWidth)
-        line(cubeRightBottom, cubeBottom, color: ink, width: cubeWidth)
-        line(cubeCenter, cubeBottom, color: ink, width: cubeWidth)
-    }
-
-    // 小尺寸逐级简化：七节点网络在 32pt 下就糊成一整块金色，
-    // 必须按尺寸减到只剩最核心的识别特征，线框立方体才不会被金色盖住。
-    // 16pt：立方体中心一个金色节点；
-    // 32pt：三个节点构成三角关系，保留「互联」的语义；
-    // 128pt 及以上：完整网络。
-    let visibleNodes: [Int]
-    let visibleEdges: [(Int, Int)]
-    switch points {
-    case ...16:
-        visibleNodes = [3]
-        visibleEdges = []
-    case ...32:
-        visibleNodes = [0, 4, 5]
-        visibleEdges = [(0, 4), (0, 5), (4, 5)]
-    default:
-        visibleNodes = Array(network.indices)
-        visibleEdges = networkEdges
-    }
+    // 立方体线框：顶面菱形、两条外侧竖棱、底部两条棱、中央竖棱。
+    polygon([cubeTop, cubeLeft, cubeCenter, cubeRight], color: ink, width: cubeWidth)
+    line(cubeLeft, cubeLeftBottom, color: ink, width: cubeWidth)
+    line(cubeRight, cubeRightBottom, color: ink, width: cubeWidth)
+    line(cubeLeftBottom, cubeBottom, color: ink, width: cubeWidth)
+    line(cubeRightBottom, cubeBottom, color: ink, width: cubeWidth)
+    line(cubeCenter, cubeBottom, color: ink, width: cubeWidth)
 
     // 先画连线再画节点，节点压在线上方才不会有线穿过圆圈。
-    for (from, to) in visibleEdges {
+    for (from, to) in networkEdges {
         line(network[from], network[to], color: gold, width: networkWidth)
     }
-    for index in visibleNodes {
-        let point = network[index]
+    // 实心节点：空心圆环缩小后环壁会消失，只剩一圈淡影。
+    for point in network {
         let node = NSBezierPath(ovalIn: NSRect(
             x: point.x - nodeRadius,
             y: point.y - nodeRadius,
             width: nodeRadius * 2,
             height: nodeRadius * 2
         ))
-        paper.setFill()
+        gold.setFill()
         node.fill()
-        gold.setStroke()
-        node.lineWidth = networkWidth * 1.2
-        node.stroke()
     }
 
     graphics.restoreGState()
