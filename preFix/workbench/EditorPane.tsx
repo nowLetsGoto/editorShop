@@ -76,7 +76,8 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
 
   useEffect(() => {
     const element = containerRef.current;
-    if (!element || !document) return undefined;
+    // 二进制文件走占位分支，绝不挂载 Monaco：空模型会被当成可编辑文本。
+    if (!element || !document || document.isBinary) return undefined;
 
     let disposed = false;
     let openFind: (() => void) | undefined;
@@ -188,6 +189,18 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
       })
       .catch(() => undefined);
   };
+
+  if (document?.isBinary) {
+    const name = document.uri.split(/[\\/]/).pop() ?? document.uri;
+    return (
+      <div
+        role="status"
+        {...stylex.props(styles.binaryPlaceholder, fillAvailableSpace && styles.editorFillAvailableSpace)}
+      >
+        {t('editor.binaryPlaceholder', { name })}
+      </div>
+    );
+  }
 
   return (
     <>

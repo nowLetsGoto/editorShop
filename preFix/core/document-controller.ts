@@ -1,4 +1,4 @@
-import type { DiskStamp, DocumentId, DocumentSummary, TextEdit, WriteMeta } from '../../shared/document';
+import type { DiskStamp, DocumentId, DocumentMode, DocumentSummary, TextEdit, WriteMeta } from '../../shared/document';
 import { zhT, type Translate } from '../i18n/translate';
 
 export class DocumentController {
@@ -18,7 +18,7 @@ export class DocumentController {
     text: string,
     public meta: WriteMeta,
     private disk: DiskStamp,
-    private readonly mode: 'editable' | 'protected-readonly' = 'editable',
+    private readonly mode: DocumentMode = 'editable',
     // 适配层与既有测试不在本次改造范围，故保留 zhT 默认；App 构造时显式传入当前语言。
     private readonly t: Translate = zhT
   ) {
@@ -55,7 +55,13 @@ export class DocumentController {
   }
 
   get readOnly(): boolean {
-    return this.mode === 'protected-readonly';
+    // binary 与 protected-readonly 都不允许编辑：前者没有可编辑的文本，
+    // 后者要保护原始字节。只认其中一种会让二进制空文档被当成可写。
+    return this.mode !== 'editable';
+  }
+
+  get isBinary(): boolean {
+    return this.mode === 'binary';
   }
 
   /** 是否正在写盘：自动保存要据此跳过，避免同一份文档并发保存。 */
@@ -86,6 +92,7 @@ export class DocumentController {
   }
 
   applyEdits(edits: TextEdit[], baseRevision = this.revision): number {
+    if (this.isBinary) throw new Error(this.t('document.binaryReadOnly'));
     if (this.readOnly) throw new Error(this.t('document.mixedEol'));
     if (baseRevision !== this.revision) throw new Error(this.t('document.versionChanged'));
     validateEdits(edits, this.text, this.t);

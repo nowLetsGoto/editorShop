@@ -341,6 +341,11 @@ export function App(): JSX.Element {
   };
 
   const persist = async (document: DocumentController, target: SaveSelection): Promise<void> => {
+    // 二进制文档没有可写回的文本；放行会用空串覆盖磁盘上的原文件。
+    if (document.isBinary) {
+      setNotice(t('document.binaryReadOnly'));
+      return;
+    }
     const collision = registry.get(target.uri);
     if (collision && collision !== document) {
       setNotice(t('notice.duplicateTab'));

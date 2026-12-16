@@ -80,11 +80,19 @@ export interface SaveRequest {
   target: SaveTarget;
 }
 
+/**
+ * 文档打开模式：
+ * - editable 正常可读写
+ * - protected-readonly 混合换行，禁止编辑以免破坏原始字节
+ * - binary 嗅探为二进制/不可解码内容，仅占位展示，禁止编辑与写回
+ */
+export type DocumentMode = 'editable' | 'protected-readonly' | 'binary';
+
 export interface OpenResult {
   id: DocumentId;
   uri: string;
   text: string;
   disk: DiskStamp;
   meta: WriteMeta;
-  mode: 'editable' | 'protected-readonly';
+  mode: DocumentMode;
 }

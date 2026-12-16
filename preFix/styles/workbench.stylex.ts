@@ -454,6 +454,20 @@ export const styles = stylex.create({
     overflow: 'hidden'
   },
   editor: { minHeight: 0, minWidth: 0 },
+  // 二进制文件占位：不挂载 Monaco，居中给出「不可预览」说明。
+  binaryPlaceholder: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    minHeight: 0,
+    minWidth: 0,
+    padding: tokens.spacing3,
+    color: tokens.muted,
+    backgroundColor: tokens.background,
+    fontSize: '13px',
+    lineHeight: 1.6,
+    textAlign: 'center'
+  },
   // 状态栏右端固定放「命令面板」入口，给 ⌘⇧P 一个可发现的落点。
   statusCommands: {
     marginLeft: 'auto',
