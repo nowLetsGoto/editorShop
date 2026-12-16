@@ -27,8 +27,6 @@ import type {
   GitRootRequest,
   GitShowRequest,
   GitStatus,
-  GitWriteGrantRequest,
-  GitWriteGrantResult,
   OpenDroppedPayload,
   OpenSelection,
   Preferences,
@@ -102,8 +100,6 @@ const api = {
     ipcRenderer.invoke('editor.gitDiscard', payload),
   gitCommit: (payload: GitCommitRequest): Promise<GitCommitResult> =>
     ipcRenderer.invoke('editor.gitCommit', payload),
-  gitRequestWriteGrant: (payload: GitWriteGrantRequest): Promise<GitWriteGrantResult> =>
-    ipcRenderer.invoke('editor.gitRequestWriteGrant', payload),
   createTerminal: (payload: TerminalCreateRequest): Promise<TerminalCreateResult> =>
     ipcRenderer.invoke('editor.createTerminal', payload),
   writeTerminal: (payload: TerminalWriteRequest): Promise<void> =>

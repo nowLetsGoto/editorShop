@@ -21,7 +21,6 @@ import type {
   GitRevealRequest,
   GitRootRequest,
   GitShowRequest,
-  GitWriteGrantRequest,
   Preferences,
   RenameEntryRequest,
   SearchRequest,
@@ -303,10 +302,4 @@ export function validateGitCommitFileSidesRequest(value: unknown): asserts value
   const request = value as GitCommitFileSidesRequest;
   validateString(request.hash, 64);
   validateString(request.path, 4096);
-}
-
-export function validateGitWriteGrantRequest(value: unknown): asserts value is GitWriteGrantRequest {
-  validateObject(value);
-  validateString(value.rootUri);
-  validateString(value.grantId, 128);
 }

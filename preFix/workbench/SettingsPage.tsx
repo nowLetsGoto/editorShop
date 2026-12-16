@@ -91,6 +91,8 @@ interface SettingItem {
   title: string;
   hint: string;
   control: ReactNode;
+  /** 窄控件（开关）在控件列内居中，宽控件（下拉）铺满整列。 */
+  align?: 'end' | 'center';
 }
 
 /** 模型页的一行：内置与自定义统一成这个形状，表格渲染不分叉。 */
@@ -236,11 +238,16 @@ export function SettingsPage({ preferences, onChange, onNotice, initialSection =
         )}>
           {section === 'general' ? (
             <>
-              <h1 {...stylex.props(styles.settingsPageTitle)}>{t('settings.general')}</h1>
+              <header {...stylex.props(styles.settingsHero)}>
+                <div {...stylex.props(styles.settingsHeroText)}>
+                  <h1 {...stylex.props(styles.settingsPageTitle)}>{t('settings.general')}</h1>
+                  <p {...stylex.props(styles.settingsHeroDesc)}>{t('settings.generalDesc')}</p>
+                </div>
+              </header>
               {visibleGroups.length > 0 ? visibleGroups.map((group) => (
                 <SettingsGroup key={group.id} title={t(group.label)}>
                   {group.items.map((item) => (
-                    <SettingRow key={item.id} id={item.id} title={item.title} hint={item.hint}>
+                    <SettingRow key={item.id} id={item.id} title={item.title} hint={item.hint} align={item.align}>
                       {item.control}
                     </SettingRow>
                   ))}
@@ -342,10 +349,10 @@ function ModelsSection({
 
   return (
     <>
-      <header {...stylex.props(styles.settingsPageHeader)}>
-        <div>
+      <header {...stylex.props(styles.settingsHero)}>
+        <div {...stylex.props(styles.settingsHeroText)}>
           <h1 {...stylex.props(styles.settingsPageTitle)}>{t('settings.models.title')}</h1>
-          <p {...stylex.props(styles.settingsPageDesc)}>{t('settings.models.desc')}</p>
+          <p {...stylex.props(styles.settingsHeroDesc)}>{t('settings.models.desc')}</p>
         </div>
         <div {...stylex.props(styles.settingsHeaderActions)}>
           <button type="button" {...stylex.props(styles.settingsPrimaryButton)} onClick={onAddRequest}>
@@ -606,6 +613,7 @@ function buildSettingItems(
       group: 'preferences',
       title: t('settings.wordWrap'),
       hint: t('settings.wordWrapHint'),
+      align: 'center',
       control: (
         <Toggle
           id="setting-word-wrap"
@@ -619,6 +627,7 @@ function buildSettingItems(
       group: 'preferences',
       title: t('settings.lineNumbers'),
       hint: t('settings.lineNumbersHint'),
+      align: 'center',
       control: (
         <Toggle
           id="setting-line-numbers"
@@ -648,6 +657,7 @@ function buildSettingItems(
       group: 'preferences',
       title: t('settings.gitBlame'),
       hint: t('settings.gitBlameHint'),
+      align: 'center',
       control: (
         <Toggle
           id="setting-git-blame"
@@ -661,6 +671,7 @@ function buildSettingItems(
       group: 'preferences',
       title: t('settings.autoSave'),
       hint: t('settings.autoSaveHint'),
+      align: 'center',
       control: (
         <Toggle
           id="setting-auto-save"
@@ -676,17 +687,26 @@ function buildSettingItems(
 function SettingsGroup({ title, children }: { title: string; children: ReactNode }): JSX.Element {
   return (
     <section {...stylex.props(styles.settingsGroup)}>
-      <h2 {...stylex.props(styles.settingsGroupTitle)}>{title}</h2>
+      <div {...stylex.props(styles.settingsGroupTitleRow)}>
+        <h2 {...stylex.props(styles.settingsGroupTitle)}>{title}</h2>
+        <span aria-hidden="true" {...stylex.props(styles.settingsGroupRule)} />
+      </div>
       <div {...stylex.props(styles.settingsGroupBody)}>{children}</div>
     </section>
   );
 }
 
-/** 单条设置行：左侧标题 + 说明，右侧控件；所有字段复用同一布局，避免重复结构。 */
-function SettingRow({ id, title, hint, children }: {
+/**
+ * 单条设置行：左侧标题 + 说明，右侧控件；所有字段复用同一布局，避免重复结构。
+ *
+ * align 控制控件在列内的对齐方式：下拉开框铺满整列（默认 flex-end），
+ * 开关这类窄控件用 centered，否则它贴右边缘、与下拉开框的下拉箭头不在同一视觉行上。
+ */
+function SettingRow({ id, title, hint, align = 'end', children }: {
   id: string;
   title: string;
   hint: string;
+  align?: 'end' | 'center';
   children: ReactNode;
 }): JSX.Element {
   return (
@@ -695,7 +715,14 @@ function SettingRow({ id, title, hint, children }: {
         <label htmlFor={id} {...stylex.props(styles.settingsFieldTitle)}>{title}</label>
         <span {...stylex.props(styles.settingsFieldHint)}>{hint}</span>
       </div>
-      {children}
+      {/* 控件统一放进固定宽度的容器：下拉开框会按选项撑宽自己，
+          不包一层的话 select 与 toggle 的右边缘会各偏一点。 */}
+      <div {...stylex.props(
+        styles.settingsControlCell,
+        align === 'center' && styles.settingsControlCellCentered
+      )}>
+        {children}
+      </div>
     </div>
   );
 }

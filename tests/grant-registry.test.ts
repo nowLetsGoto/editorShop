@@ -81,4 +81,23 @@ describe('GrantRegistry', () => {
     await expect(registry.assert(grantId, uri, 'write')).resolves.toMatchObject({ mode: 'write', kind: 'directory' });
     await expect(registry.assert(grantId, uri, 'read')).resolves.toMatchObject({ mode: 'write', kind: 'directory' });
   });
+
+  /**
+   * 为什么测这个：Git 暂存/提交直接用「打开文件夹」时拿到的 grantId 校验 write，
+   * 曾经多一层「向用户二次申请写入权限」的 IPC，而它签发的授权与打开时那张完全等价（同 root、同 mode）。
+   * 这条用例固定住「一张打开时的授权就足够覆盖仓库根下的写操作与 .git」，
+   * 防止有人再为写操作叠加一次无意义的授权申请。
+   */
+  it('打开文件夹签发的授权已覆盖仓库内的写操作与 .git 目录', async () => {
+    temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'editor-grant-'));
+    await mkdir(path.join(temporaryRoot, '.git'));
+    // assert 会用 realpath 解析父目录，因此暂存/提交的目标必须已存在于磁盘上——这正是真实场景。
+    await mkdir(path.join(temporaryRoot, 'src'));
+    const registry = new GrantRegistry();
+    const { grantId } = registry.grantForPath(temporaryRoot, 'directory');
+
+    // 暂存写索引、提交写 .git、撤回覆盖工作区文件——三种落点都由同一张授权放行。
+    await expect(registry.assert(grantId, path.join(temporaryRoot, '.git', 'index'), 'write')).resolves.toBeTruthy();
+    await expect(registry.assert(grantId, path.join(temporaryRoot, 'src', 'main.ts'), 'write')).resolves.toBeTruthy();
+  });
 });

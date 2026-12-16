@@ -100,9 +100,6 @@ export function App(): JSX.Element {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [terminalRequest, setTerminalRequest] = useState<TerminalRequest>();
 
-  // 暂存/提交的写授权只申请一次，用户拒绝后本次会话不再重复打开系统确认框。
-  // 授权按目录签发，所以切换文件夹时必须一起清空，否则会拿上一个仓库的授权去操作新仓库。
-  const [gitWriteGrantId, setGitWriteGrantId] = useState<string>();
   // 写操作串行化：连点会同时起两个 git 进程抢 index.lock，表现为莫名的「操作失败」。
   const [gitBusy, setGitBusy] = useState(false);
   // 「提交时暂存所有更改」：默认开启，让「写信息 → 提交」一步到位；
@@ -159,8 +156,8 @@ export function App(): JSX.Element {
   );
   const git = useGit(gitRoot);
 
+  // 切换仓库时把「提交时暂存所有更改」复位成默认值：上个仓库的手动取消不该延续过来。
   useEffect(() => {
-    setGitWriteGrantId(undefined);
     setStageAllOnCommit(true);
   }, [gitRoot?.uri]);
 
@@ -586,24 +583,6 @@ export function App(): JSX.Element {
     setTerminalRequest({ cwd: directoryUri, nonce: terminalNonce.current });
   };
 
-  // 写操作要单独授权：主进程会弹一次系统对话框，用户同意后才补发 write 授权。
-  const ensureGitWriteGrant = async (): Promise<string | undefined> => {
-    if (!gitRoot) return undefined;
-    if (gitWriteGrantId) return gitWriteGrantId;
-    try {
-      const result = await editorAPI.gitRequestWriteGrant({ rootUri: gitRoot.uri, grantId: gitRoot.grantId });
-      if (!result.grantId) {
-        setNotice(t('notice.gitGrantCancelled'));
-        return undefined;
-      }
-      setGitWriteGrantId(result.grantId);
-      return result.grantId;
-    } catch (error) {
-      setNotice(errorMessage(error, t('notice.gitGrantFailed')));
-      return undefined;
-    }
-  };
-
   // 暂存与提交前先把仓库内的未保存文档落盘：否则 git 收进索引的是磁盘上的旧内容，
   // 用户会以为刚改的代码进了这次提交。任何一份保存失败就整体中止，绝不提交半新半旧的快照。
   const saveDirtyDocuments = async (): Promise<boolean> => {
@@ -623,7 +602,8 @@ export function App(): JSX.Element {
     return true;
   };
 
-  // 所有写操作的唯一入口：串行化 + 一次授权 + 统一报错 + 统一刷新。
+  // 所有写操作的唯一入口：串行化 + 统一报错 + 统一刷新。
+  // 授权直接用 gitRoot.grantId——用户打开文件夹时拿到的就是 write 授权，无需二次申请。
   // 各调用点只描述「做什么」，不再各自重复授权与忙碌判断（否则四处都要抄一遍，改一处漏三处）。
   // 用 ref 而不是 state 做闸门：同一帧内的连点看到的是旧 state，挡不住第二个请求。
   const runGitWrite = async <T,>(
@@ -634,9 +614,7 @@ export function App(): JSX.Element {
     gitBusyRef.current = true;
     setGitBusy(true);
     try {
-      const grantId = await ensureGitWriteGrant();
-      if (!grantId) return undefined;
-      const result = await action({ rootUri: gitRoot.uri, grantId });
+      const result = await action({ rootUri: gitRoot.uri, grantId: gitRoot.grantId });
       git.refresh();
       return result;
     } catch (error) {

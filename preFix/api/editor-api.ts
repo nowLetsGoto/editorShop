@@ -26,8 +26,6 @@ import type {
   GitRootRequest,
   GitShowRequest,
   GitStatus,
-  GitWriteGrantRequest,
-  GitWriteGrantResult,
   OpenDroppedPayload,
   OpenSelection,
   Preferences,
@@ -78,7 +76,6 @@ export interface RendererEditorAPI {
   gitUnstage(payload: GitPathsRequest): Promise<void>;
   gitDiscard(payload: GitPathsRequest): Promise<void>;
   gitCommit(payload: GitCommitRequest): Promise<GitCommitResult>;
-  gitRequestWriteGrant(payload: GitWriteGrantRequest): Promise<GitWriteGrantResult>;
   createTerminal(payload: TerminalCreateRequest): Promise<TerminalCreateResult>;
   writeTerminal(payload: TerminalWriteRequest): Promise<void>;
   resizeTerminal(payload: TerminalResizeRequest): Promise<void>;

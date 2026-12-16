@@ -1,4 +1,4 @@
-import { dialog, ipcMain, type IpcMainInvokeEvent } from 'electron';
+import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import crypto from 'node:crypto';
 import {
   validateCopyEntryPathRequest,
@@ -16,7 +16,6 @@ import {
   validateGitRevealRequest,
   validateGitRootRequest,
   validateGitShowRequest,
-  validateGitWriteGrantRequest,
   validateObject,
   validatePreferences,
   validateRenameEntryRequest,
@@ -196,7 +195,7 @@ export class IpcRouter {
       clipboardAdapter.writeText(payload.text);
     });
 
-    // Git：只读操作走 read 授权；暂存/提交必须 write 授权（由 gitRequestWriteGrant 单独确认后补发）。
+    // Git 读操作：只要求调用方持有该目录的 read 授权（write 授权天然满足）。
     ipcMain.handle('editor.gitStatus', async (event, payload: unknown) => {
       assertTrustedSender(event);
       validateGitRootRequest(payload);
@@ -269,6 +268,8 @@ export class IpcRouter {
       return readGitCommitFileSides(payload.rootUri, payload.hash, payload.path);
     });
 
+    // Git 写操作：暂存/提交/撤回都要 write 授权。打开文件夹时签发的就是 write 授权，
+    // 所以这里直接用调用方手里的 grantId，不需要再向用户申请一次权限。
     ipcMain.handle('editor.gitStage', async (event, payload: unknown) => {
       assertTrustedSender(event);
       validateGitPathsRequest(payload);
@@ -296,24 +297,6 @@ export class IpcRouter {
       validateGitPathsRequest(payload);
       await this.grants.assert(payload.grantId, payload.rootUri, 'write');
       await discardGitPaths(payload.rootUri, payload.paths);
-    });
-
-    // 写操作会改 .git 与工作区：必须先由用户在窗口内确认，再补发 write 授权。
-    // 这里先要求调用方持有该目录的 read 授权，避免任意路径被提权。
-    ipcMain.handle('editor.gitRequestWriteGrant', async (event, payload: unknown) => {
-      assertTrustedSender(event);
-      validateGitWriteGrantRequest(payload);
-      await this.grants.assert(payload.grantId, payload.rootUri, 'read');
-      const { response } = await dialog.showMessageBox({
-        type: 'question',
-        buttons: ['允许写入', '取消'],
-        defaultId: 0,
-        cancelId: 1,
-        message: 'Git 操作需要写入权限',
-        detail: `暂存与提交会修改「${payload.rootUri}」下的文件与 .git 目录。仅在你信任该文件夹时允许。`
-      });
-      if (response !== 0) return { grantId: null };
-      return { grantId: this.grants.create(payload.rootUri, 'write', 'directory').id };
     });
 
     ipcMain.handle('editor.createTerminal', async (event, payload: unknown) => {

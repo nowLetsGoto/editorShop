@@ -587,46 +587,87 @@ export const styles = stylex.create({
     '::placeholder': { color: tokens.muted }
   },
   settingsNavItem: {
+    position: 'relative',
     display: 'flex',
     alignItems: 'center',
     gap: '8px',
     textAlign: 'left',
-    paddingBlock: '8px',
+    paddingBlock: '7px',
     paddingInline: '10px',
     color: tokens.text,
     backgroundColor: 'transparent',
     borderWidth: 0,
     borderStyle: 'solid',
     borderColor: 'transparent',
-    borderRadius: '6px',
+    borderRadius: '5px',
     cursor: 'pointer',
-    fontSize: '13px',
+    fontSize: '12.5px',
+    // 图标与文字各自带一个过渡：悬停时整行底色 + 图标提亮，反馈不止一行背景色。
+    transitionProperty: 'background-color, color, opacity',
+    transitionDuration: '110ms',
     ':hover': { backgroundColor: tokens.tab },
     ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
   },
-  settingsNavItemActive: { backgroundColor: tokens.tab, color: tokens.accent },
+  // 激活态：底色 + 左侧 2px 竖条。竖条是「当前在哪」的强信号，
+  // 只用底色的话，和 hover 态几乎分不出来。
+  settingsNavItemActive: {
+    backgroundColor: tokens.tab,
+    color: tokens.accent,
+    boxShadow: `inset 2px 0 0 0 ${tokens.accent}`
+  },
   settingsContent: {
     minWidth: 0,
     minHeight: 0,
     overflowY: 'auto',
-    paddingBlock: '20px',
-    paddingInline: '32px'
+    // 左右不等边：窗口很宽时内容列左对齐（见 settingsContentInner），
+    // 左侧留 28px 与导航栏贴得近一点，右侧留 40px 让卡片不顶到滚动条。
+    paddingBlock: '24px',
+    paddingInlineStart: '28px',
+    paddingInlineEnd: '40px'
   },
-  // 内容列限宽并居中：参考桌面端设置页的窄列布局，窗口再宽设置项也不会被拉长。
+  // 内容列限宽但不居中：靠左对齐到导航栏，窗口再宽也只是右侧留白变多。
+  // 之前用 marginInline:auto 居中，宽窗口下左侧空出近 300px，视线要从导航栏横跨半个屏幕才能落到标题上。
   settingsContentInner: {
     display: 'flex',
     flexDirection: 'column',
-    gap: '24px',
+    gap: '22px',
     width: '100%',
-    maxWidth: '600px',
-    marginInline: 'auto'
+    // 760px：设置行的「标题 + 一行说明」在这个宽度下不会被压成两行；
+    // 再宽则控件离文字太远，扫读时视线要在两端来回跳。
+    maxWidth: '760px'
   },
   // 表格类设置页（模型）需要更宽的列：600px 下五列会把模型名挤成「DeepS…」并裁掉右侧两列。
-  // 只放宽上限、仍然居中，窗口更窄时按可用宽度收缩（列宽本身用 minmax 兜底）。
-  settingsContentInnerWide: { maxWidth: '860px' },
+  settingsContentInnerWide: { maxWidth: '900px' },
+  // 页面头部：标题 + 描述。描述让「这一页在管什么」不必靠猜，
+  // 也是把内容列左对齐后填充左侧视觉重量的关键——只有一行标题会显得上方空。
+  settingsHero: { display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: tokens.spacing3 },
+  settingsHeroText: { minWidth: 0 },
+  settingsHeroDesc: {
+    margin: 0,
+    marginTop: '7px',
+    color: tokens.muted,
+    fontSize: '12.5px',
+    lineHeight: 1.65
+  },
   settingsPageTitle: { margin: 0, fontSize: '20px', fontWeight: 600, color: tokens.text },
-  settingsGroup: { display: 'flex', flexDirection: 'column', gap: '10px' },
-  settingsGroupTitle: { margin: 0, fontSize: '13px', fontWeight: 600, color: tokens.text },
+  settingsGroup: { display: 'flex', flexDirection: 'column', gap: '9px' },
+  // 分组标题行：标题 + 一条延伸到右侧的细线。
+  // 只有 13px 的小标题时，两组设置卡片之间的分界要靠留白去猜；加上线之后
+  // 「这是新的一组」是显式的，扫读时不必逐字看标题。
+  settingsGroupTitleRow: { display: 'flex', alignItems: 'center', gap: '10px' },
+  settingsGroupTitle: {
+    margin: 0,
+    flexShrink: 0,
+    color: tokens.text,
+    fontSize: '12.5px',
+    fontWeight: 600,
+    letterSpacing: '0.01em'
+  },
+  settingsGroupRule: {
+    flexGrow: 1,
+    height: '1px',
+    backgroundColor: tokens.border
+  },
   // 卡片只画上/右/左边框：每行自带的底部分隔线同时充当卡片底边，避免最后一行出现双线。
   settingsGroupBody: {
     display: 'flex',
@@ -647,21 +688,41 @@ export const styles = stylex.create({
     borderBottomRightRadius: '8px',
     overflow: 'hidden'
   },
+  // 设置行：上下留白 13px，比之前的 12px 略松。行内有标题 + 说明两行文字，
+  // 底部分隔线紧贴文字会让两行读起来像一整块，加一点呼吸才好逐行分开看。
   settingsField: {
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: '16px',
-    paddingBlock: '12px',
+    gap: '20px',
+    paddingBlock: '13px',
     paddingInline: '16px',
     borderBottomWidth: 1,
     borderBottomStyle: 'solid',
     borderBottomColor: tokens.border
   },
-  settingsFieldText: { display: 'flex', flexDirection: 'column', gap: '2px', minWidth: 0 },
+  settingsFieldText: { display: 'flex', flexDirection: 'column', gap: '3px', minWidth: 0 },
   settingsFieldTitle: { fontSize: '13px', color: tokens.text },
-  settingsFieldHint: { fontSize: '11px', color: tokens.muted },
+  settingsFieldHint: { color: tokens.muted, fontSize: '11.5px', lineHeight: 1.5 },
+  // 控件列固定宽度、内容靠右对齐：下拉开框会按最长选项撑宽自己，
+  // 不固定的话同一列里的 select 与 toggle 右边缘会各偏一点。
+  // 宽度取 116px：容纳「简体中文」这类最长选项后仍有余量，也短于行内文字的可用宽度。
+  settingsControlCell: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'flex-end',
+    flexShrink: 0,
+    width: '116px'
+  },
+  // 开关单独占满控件列并居中：36px 的开关贴右边缘时，会与下拉开框右侧的
+  // 下拉箭头留白形成 17px 的错觉性错位（截图里很明显）。
+  // 居中对齐后，开关的视觉重心与下拉框的文字区中心一致，不再需要像素级对齐。
+  settingsControlCellCentered: { justifyContent: 'center' },
   settingsControl: {
+    width: '100%',
+    // 必须显式声明：项目没有全局 box-sizing 重置，
+    // 默认 content-box 下 width:100% 会与 padding/border 相加，把下拉开框顶出卡片右边缘。
+    boxSizing: 'border-box',
     paddingBlock: '4px',
     paddingInline: '8px',
     color: tokens.text,
@@ -669,11 +730,13 @@ export const styles = stylex.create({
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: tokens.border,
-    borderRadius: '4px',
+    borderRadius: '5px',
     fontSize: '12px',
     accentColor: tokens.accent,
     // 不保留 UA 的聚焦环：它在深色下是橙黄色，与面板配色冲突。
-    outline: 'none'
+    outline: 'none',
+    ':hover': { borderColor: tokens.muted },
+    ':focus-visible': { borderColor: tokens.accent }
   },
   settingsEmpty: { margin: 0, fontSize: '12px', color: tokens.muted },
   // 导航分组标题：分类多起来之后需要视觉分层，否则一列并排的按钮读不出主次。
@@ -686,21 +749,6 @@ export const styles = stylex.create({
     fontSize: '11px',
     fontWeight: 600,
     letterSpacing: '0.06em'
-  },
-  // 设置页头部：页面标题 + 右侧页级动作；标题区的说明文字限宽，避免长句拉满整行。
-  settingsPageHeader: {
-    display: 'flex',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    gap: tokens.spacing3
-  },
-  settingsPageDesc: {
-    margin: 0,
-    marginTop: '6px',
-    maxWidth: '620px',
-    color: tokens.muted,
-    fontSize: '12px',
-    lineHeight: 1.6
   },
   settingsHeaderActions: { display: 'flex', alignItems: 'center', gap: tokens.spacing2, flexShrink: 0 },
   // 概览条：三个等宽单元格，用竖线分隔而不是三张卡片——少一层边框，和下面的表格同族。
@@ -892,6 +940,8 @@ export const styles = stylex.create({
   settingsFieldHintText: { margin: 0, color: tokens.muted, fontSize: '11px', lineHeight: 1.55 },
   settingsInput: {
     width: '100%',
+    // 同 settingsControl：没有全局 box-sizing 重置，不写会把输入框顶出容器。
+    boxSizing: 'border-box',
     paddingBlock: '6px',
     paddingInline: '8px',
     color: tokens.text,
@@ -899,9 +949,10 @@ export const styles = stylex.create({
     borderWidth: 1,
     borderStyle: 'solid',
     borderColor: tokens.border,
-    borderRadius: '4px',
+    borderRadius: '5px',
     fontSize: '12.5px',
     outline: 'none',
+    ':hover': { borderColor: tokens.muted },
     ':focus': { borderColor: tokens.accent }
   },
   settingsInputWrap: { position: 'relative', display: 'flex', alignItems: 'center' },

@@ -300,8 +300,6 @@ export interface GitFileDiff {
   binary: boolean;
   truncated: boolean;
 }
-export interface GitWriteGrantRequest { rootUri: string; grantId: string; }
-export interface GitWriteGrantResult { grantId: string | null; }
 
 /** 主进程把 OS 拖放的路径（含已签发授权）推给渲染层。 */
 export interface OpenDroppedPayload {

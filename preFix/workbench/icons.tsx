@@ -67,16 +67,16 @@ export function IconSettings({ size }: IconProps): JSX.Element {
   );
 }
 
-// 通用设置：三条带滑块的横轨，与系统设置类入口的视觉语义一致。
+// 通用设置：两条带旋钮的横轨。旧版是三条轨道 + 小圆点，15px 下三线两点的间距不足 3px，
+// 糊成一条灰线读不出「可调」；改成两条轨道 + 实心旋钮后，每个旋钮直径 4.4px，
+// 与 IconModel / IconAgent 的墨迹量级一致，侧栏里一眼能分出彼此。
 export function IconSliders({ size = 15 }: IconProps): JSX.Element {
   return (
     <Svg size={size}>
-      <line x1="2" y1="4" x2="14" y2="4" />
-      <line x1="2" y1="8" x2="14" y2="8" />
-      <line x1="2" y1="12" x2="14" y2="12" />
-      <circle cx="6" cy="4" r="1.6" fill="currentColor" stroke="none" />
-      <circle cx="10.5" cy="8" r="1.6" fill="currentColor" stroke="none" />
-      <circle cx="5" cy="12" r="1.6" fill="currentColor" stroke="none" />
+      <line x1="1.8" y1="5.3" x2="14.2" y2="5.3" />
+      <line x1="1.8" y1="10.7" x2="14.2" y2="10.7" />
+      <circle cx="10.3" cy="5.3" r="2.2" fill="currentColor" stroke="none" />
+      <circle cx="5.7" cy="10.7" r="2.2" fill="currentColor" stroke="none" />
     </Svg>
   );
 }
