@@ -16,9 +16,11 @@ import {
   validateGitRevealRequest,
   validateGitRootRequest,
   validateGitShowRequest,
+  validateGitWatchRequest,
   validateObject,
   validatePreferences,
   validateRenameEntryRequest,
+  validateReplaceRequest,
   validateSaveRequest,
   validateSearchRequest,
   validateString,
@@ -33,8 +35,11 @@ import { EntryService } from '../services/entry-service';
 import { PreferencesService } from '../services/preferences-service';
 import { SaveService } from '../services/save-service';
 import { SearchService } from '../services/search-service';
+import { ReplaceService } from '../services/replace-service';
 import { TerminalService } from '../services/terminal-service';
 import { WatchService } from '../services/watch-service';
+import type { GitWatchService } from '../services/git-watch';
+import type { IconThemeLoader } from '../icons/theme-loader';
 import {
   commitGitChanges,
   discardGitPaths,
@@ -74,10 +79,13 @@ export class IpcRouter {
     private readonly saves: SaveService,
     private readonly watches: WatchService,
     private readonly searches: SearchService,
+    private readonly replaces: ReplaceService,
     private readonly entries: EntryService,
     private readonly preferences: PreferencesService,
     private readonly terminals: TerminalService,
-    private readonly grants: GrantRegistry
+    private readonly gitWatches: GitWatchService,
+    private readonly grants: GrantRegistry,
+    private readonly iconThemes: IconThemeLoader
   ) {}
 
   register(): void {
@@ -171,6 +179,21 @@ export class IpcRouter {
       this.searches.cancel(payload.searchId);
     });
 
+    // 批量替换是真正的写盘操作：搜索只要 read 授权，这里必须 write。
+    // 打开文件夹时签发的正是 write 授权，用户不需要再确认一次权限。
+    ipcMain.handle('editor.replace', async (event, payload: unknown) => {
+      assertTrustedSender(event);
+      validateReplaceRequest(payload);
+      await this.grants.assert(payload.grantId, payload.rootUri, 'write');
+      return this.replaces.replace({
+        replaceId: payload.replaceId,
+        rootUri: payload.rootUri,
+        options: payload.options,
+        fileUris: payload.fileUris,
+        excludeUris: payload.excludeUris
+      });
+    });
+
     ipcMain.handle('editor.readPreferences', (event) => {
       assertTrustedSender(event);
       return this.preferences.read();
@@ -180,6 +203,20 @@ export class IpcRouter {
       assertTrustedSender(event);
       validatePreferences(payload);
       await this.preferences.write(payload);
+    });
+
+    // 图标主题：列表供设置页下拉，加载供渲染层解析。
+    // 两者都不涉及文件授权——主题目录由主进程按固定 root 扫描，渲染层给不出任意路径。
+    ipcMain.handle('editor.listIconThemes', (event) => {
+      assertTrustedSender(event);
+      return this.iconThemes.list();
+    });
+
+    ipcMain.handle('editor.loadIconTheme', async (event, payload: unknown) => {
+      assertTrustedSender(event);
+      validateString(payload, 256);
+      // 加载失败返回 null：渲染层据此走内置矢量兜底，而不是让整个界面报错。
+      return this.iconThemes.load(payload);
     });
 
     // 粘贴用：读取系统剪贴板。无入参、不涉及文件授权。
@@ -200,7 +237,30 @@ export class IpcRouter {
       assertTrustedSender(event);
       validateGitRootRequest(payload);
       await this.grants.assert(payload.grantId, payload.rootUri, 'read');
-      return readGitStatus(payload.rootUri);
+      const status = await readGitStatus(payload.rootUri);
+      // 顺手登记：紧接着由自己写入（暂存/提交）触发的监视事件重读到同样内容时会静默，
+      // 不会把面板已经拿到的状态再推一遍。
+      this.gitWatches.remember(payload.rootUri, status);
+      return status;
+    });
+
+    /**
+     * 订阅仓库变化：终端里跑的 git commit / git push 不经过本应用，
+     * 光靠窗口焦点刷新不到（终端就在同一个窗口里，焦点从没离开）。
+     * 主进程盯 `.git`，一变就重读状态并推回去。
+     */
+    ipcMain.handle('editor.gitWatch', async (event, payload: unknown) => {
+      assertTrustedSender(event);
+      validateGitWatchRequest(payload);
+      await this.grants.assert(payload.grantId, payload.rootUri, 'read');
+      const watchId = crypto.randomUUID();
+      const sender = event.sender;
+      const unsubscribe = this.gitWatches.subscribe(payload.rootUri, (status) => {
+        if (!sender.isDestroyed()) sender.send(`editor.gitChanged.${watchId}`, { status });
+      });
+      this.subscriptions.set(watchId, { ownerId: sender.id, dispose: unsubscribe });
+      this.trackSender(sender);
+      return watchId;
     });
 
     ipcMain.handle('editor.gitDiff', async (event, payload: unknown) => {
