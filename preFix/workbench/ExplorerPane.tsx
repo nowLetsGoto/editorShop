@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from 'react';
+import * as stylex from '@stylexjs/stylex';
 import type { DirectoryEntry, EntryCreateKind } from '../../shared/protocol';
 import { splitEntryPath } from '../../shared/entry-name';
 import { editorAPI } from '../api/editor-api';
 import { useLatest } from '../core/use-latest';
 import { useT } from '../i18n/I18nProvider';
+import { styles } from '../styles/workbench.stylex';
 import { msg, raw, type Message } from '../i18n/translate';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { childUri, createTargetDirectory, isSameOrInside, parentOf } from './entry-paths';
 import { validateEntryName, validateEntryPath, type NameValidation } from './entry-name-validation';
 import { ExplorerHeader } from './ExplorerHeader';
+import { SidebarFooter } from './SidebarFooter';
 import { ExplorerTitle } from './ExplorerTitle';
 import { FileTree } from './FileTree';
 import { buildTreeRows, locateDraftRow } from './file-tree-rows';
@@ -356,7 +359,8 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     : undefined;
 
   return (
-    <>
+    // 外层把资源管理器撑满侧栏高度：文件树较短时底部终端入口贴底，较长时文件树随侧栏滚动。
+    <div {...stylex.props(styles.explorerPane)}>
       <ExplorerTitle
         options={[
           {
@@ -425,6 +429,11 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
         </>
       )}
 
+      {/* 没有打开文件夹时终端缺少已授权的 cwd，此时不渲染入口，避免出现点不动的按钮。 */}
+      {root && (
+        <SidebarFooter onOpenTerminal={() => onOpenTerminal(root.uri)} />
+      )}
+
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(undefined)} />
       )}
@@ -448,7 +457,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
         onConfirm={() => void submitDelete()}
         onCancel={() => setConfirming(undefined)}
       />
-    </>
+    </div>
   );
 }
 

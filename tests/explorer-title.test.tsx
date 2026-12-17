@@ -84,5 +84,25 @@ describe('ExplorerPane', () => {
     expect(titleAt).toBeGreaterThanOrEqual(0);
     expect(filesAt).toBeGreaterThan(titleAt);
     expect(html).toContain('aria-label="文件树"');
+    // 没有打开文件夹时终端没有已授权的 cwd，不渲染底部入口。
+    expect(html).not.toContain('>终端<');
+  });
+
+  it('打开文件夹后在侧栏底部渲染终端快捷入口', () => {
+    const html = renderToStaticMarkup(
+      <ExplorerPane
+        root={{ uri: '/project', grantId: 'grant-1' }}
+        onOpenFile={noop}
+        onOpenTerminal={noop}
+        onEntryMoved={noop}
+        onEntryRemoved={noop}
+        canRemoveEntry={() => undefined}
+        onSaveAs={noop}
+        onNotice={noop}
+      />
+    );
+
+    expect(html).toContain('<footer');
+    expect(html).toContain('>终端<');
   });
 });

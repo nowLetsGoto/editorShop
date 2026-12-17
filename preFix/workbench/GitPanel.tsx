@@ -8,6 +8,7 @@ import { styles } from '../styles/workbench.stylex';
 import { IconDiscard, IconGotoChange, IconMinus, IconPlus, IconRefresh, IconSourceControl } from './icons';
 import { GitGraphPanel } from './GitGraphPanel';
 import { FileTypeIcon } from './FileTypeIcon';
+import { SidebarFooter } from './SidebarFooter';
 import { ContextMenu } from './ContextMenu';
 import {
   canDiscardChange,
@@ -106,7 +107,7 @@ export function GitPanel({
           </button>
         </header>
         <p {...stylex.props(styles.sidebarHint)}>{error}</p>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onRefresh}>{t('common.retry')}</button>
+        <button type="button" {...stylex.props(styles.sidebarLinkButton)} onClick={onRefresh}>{t('common.retry')}</button>
       </section>
     );
   }
@@ -133,7 +134,7 @@ export function GitPanel({
         <p {...stylex.props(styles.sidebarHint)}>
           {t('git.initHintPrefix')} <code {...stylex.props(styles.gitCommandInline)}>git init</code> {t('git.initHintSuffix')}
         </p>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('common.openInTerminal')}</button>
+        <button type="button" {...stylex.props(styles.sidebarLinkButton)} onClick={onOpenTerminal}>{t('common.openInTerminal')}</button>
       </section>
     );
   }
@@ -190,7 +191,7 @@ export function GitPanel({
         <span {...stylex.props(styles.gitIdentityValue)} title={identityText(t, status.identity)}>
           {identityText(t, status.identity)}
         </span>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('git.configureInTerminal')}</button>
+        <button type="button" {...stylex.props(styles.sidebarLinkButton)} onClick={onOpenTerminal}>{t('git.configureInTerminal')}</button>
       </div>
 
       {missingIdentity && (
@@ -205,7 +206,7 @@ export function GitPanel({
               </button>
             </div>
           ))}
-          <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('git.openFolderInTerminal')}</button>
+          <button type="button" {...stylex.props(styles.sidebarLinkButton)} onClick={onOpenTerminal}>{t('git.openFolderInTerminal')}</button>
         </div>
       )}
 
@@ -307,7 +308,7 @@ export function GitPanel({
         </div>
       )}
 
-      <footer {...stylex.props(styles.gitFooter)}>
+      <SidebarFooter onOpenTerminal={onOpenTerminal}>
         <label {...stylex.props(styles.gitToggle)}>
           <input
             type="checkbox"
@@ -316,8 +317,7 @@ export function GitPanel({
           />
           {t('git.inlineBlame')}
         </label>
-        <button type="button" {...stylex.props(styles.gitLinkButton)} onClick={onOpenTerminal}>{t('common.terminal')}</button>
-      </footer>
+      </SidebarFooter>
 
       {menu && (
         <ContextMenu

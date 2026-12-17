@@ -94,7 +94,6 @@ function TerminalView({ id, fontSize, visible, onExit }: {
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    fit.fit();
     fitRef.current = fit;
     termRef.current = term;
 
@@ -104,6 +103,9 @@ function TerminalView({ id, fontSize, visible, onExit }: {
     const resizeSub = term.onResize(({ cols, rows }) => { void editorAPI.resizeTerminal({ id, cols, rows }); });
     const observer = new ResizeObserver(() => fitNow(fit));
     observer.observe(host);
+    // 必须在 onResize 监听之后再做首次 fit：fit 会按容器实际尺寸改写 cols/rows，
+    // 若监听还没注册，这次尺寸变化不会回传 PTY，shell 会继续按初始 80×24 计算换行与重绘。
+    fit.fit();
 
     return () => {
       observer.disconnect();

@@ -396,6 +396,12 @@ export const styles = stylex.create({
     },
     '::-webkit-scrollbar-thumb:hover': { backgroundColor: tokens.muted }
   },
+  // 资源管理器需要占满侧栏高度：内容较短时把底部工具条推到贴底，较长时由 sidebar 滚动。
+  explorerPane: {
+    display: 'flex',
+    flexDirection: 'column',
+    minHeight: '100%'
+  },
   main: {
     minWidth: 0,
     minHeight: 0,
@@ -1663,7 +1669,8 @@ export const styles = stylex.create({
     backgroundColor: tokens.background,
     fontSize: '11px'
   },
-  gitLinkButton: {
+  // 侧栏通用文字链接：源代码管理里的行内入口与侧栏底部的终端入口共用。
+  sidebarLinkButton: {
     alignSelf: 'flex-start',
     padding: '2px 6px',
     borderWidth: 0,
@@ -1673,6 +1680,8 @@ export const styles = stylex.create({
     fontSize: '12px',
     ':hover': { textDecoration: 'underline' }
   },
+  // 底部工具条里的终端入口靠右，与左侧附加选项拉开距离。
+  sidebarTerminalLink: { marginInlineStart: 'auto' },
   gitCommitBox: {
     display: 'flex',
     flexDirection: 'column',
@@ -2110,17 +2119,21 @@ export const styles = stylex.create({
   },
   gitHistorySubject: { fontSize: '12px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   gitHistoryMeta: { color: tokens.muted, fontSize: '11px' },
-  gitFooter: {
+  // 侧栏底部工具条：吸底显示，长列表滚动时终端入口仍然随手可达。
+  sidebarFooter: {
+    position: 'sticky',
+    bottom: 0,
+    zIndex: 1,
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
     gap: tokens.spacing1,
     marginTop: 'auto',
     paddingInline: tokens.spacing2,
     paddingBlock: '6px',
     borderTopWidth: 1,
     borderTopStyle: 'solid',
-    borderTopColor: tokens.border
+    borderTopColor: tokens.border,
+    backgroundColor: tokens.panel
   },
   gitToggle: { display: 'flex', alignItems: 'center', gap: '6px', color: tokens.muted, fontSize: '12px', cursor: 'pointer' },
   activityBadge: {
