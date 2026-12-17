@@ -1420,11 +1420,11 @@ export const styles = stylex.create({
     borderTopColor: tokens.border,
     ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
   },
-  // 面板视图切换（问题 / 输出 / 调试控制台 / 终端）与右侧动作区。
+  // 终端面板标题栏：动作按钮（新建 / 更多 / 关闭）统一靠右排列。
   panelHeader: {
     display: 'flex',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-end',
     gap: tokens.spacing2,
     paddingInline: tokens.spacing2,
     borderBottomWidth: 1,
