@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createTargetDirectory, isSameOrInside, parentOf } from '../preFix/workbench/entry-paths';
+import { childUri, createTargetDirectory, isSameOrInside, parentOf } from '../preFix/workbench/entry-paths';
 
 describe('isSameOrInside', () => {
   it('自身与子路径都算在内', () => {
@@ -57,5 +57,16 @@ describe('createTargetDirectory', () => {
   it('没有定位时落在根目录', () => {
     expect(createTargetDirectory('/w')).toBe('/w');
     expect(createTargetDirectory('/w', undefined)).toBe('/w');
+  });
+});
+
+describe('childUri', () => {
+  it('斜杠路径拼接子条目', () => {
+    expect(childUri('/w', 'src')).toBe('/w/src');
+    expect(childUri('/w/', 'src')).toBe('/w/src');
+  });
+
+  it('反斜杠路径沿用反斜杠分隔符', () => {
+    expect(childUri('C:\\w', 'src')).toBe('C:\\w\\src');
   });
 });

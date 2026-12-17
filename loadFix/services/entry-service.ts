@@ -3,7 +3,8 @@ import path from 'node:path';
 import type { ClipboardAdapter } from '../platform/clipboard';
 import type { ShellAdapter } from '../platform/shell';
 import type { EntryCreateKind } from '../../shared/protocol';
-import { assertValidEntryName } from './entry-name';
+import { splitEntryPath } from '../../shared/entry-name';
+import { assertValidEntryName, assertValidEntryPath } from './entry-name';
 
 export class EntryService {
   constructor(
@@ -32,13 +33,21 @@ export class EntryService {
   }
 
   /**
-   * 在指定目录下新建空文件或空目录。
-   * 先查重名再落盘，绝不覆盖既有条目；返回新条目 uri 供渲染层展开定位。
+   * 在指定目录下新建空文件或空目录，支持相对子路径（如 a/b.ts）。
+   * 逐段校验、递归建父目录、拒绝越界与重名；返回新条目 uri 供渲染层展开定位。
    */
   async create(directoryUri: string, name: string, kind: EntryCreateKind): Promise<{ uri: string }> {
-    assertValidEntryName(name);
-    const target = path.join(directoryUri, name);
+    assertValidEntryPath(name);
+    const segments = splitEntryPath(name);
+    const target = path.join(directoryUri, ...segments);
+
+    // grant 已在 IPC 层校验过 directoryUri；这里再复核一次，防止任何形式的路径逃逸。
+    if (!isInside(directoryUri, target)) throw new Error('路径不在当前文件夹内');
+
+    // 先查末段重名再落盘，绝不覆盖既有条目。
     await assertAbsent(target, '同名文件或文件夹已存在');
+    if (segments.length > 1) await fs.mkdir(path.dirname(target), { recursive: true });
+
     if (kind === 'directory') {
       await fs.mkdir(target);
     } else {

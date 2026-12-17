@@ -133,7 +133,8 @@ export function validateRenameEntryRequest(value: unknown): asserts value is Ren
 export function validateCreateEntryRequest(value: unknown): asserts value is CreateEntryRequest {
   validateObject(value);
   validateEntryFields(value);
-  validateString(value.name, 255);
+  // 按字节的精确上限交给 shared/entry-name 的路径校验；这里只挡住异常长的入参。
+  validateString(value.name, 4096);
   if (value.kind !== 'file' && value.kind !== 'directory') throw new Error('新建条目类型无效');
 }
 

@@ -1,13 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import type { DirectoryEntry, EntryCreateKind } from '../../shared/protocol';
+import { splitEntryPath } from '../../shared/entry-name';
 import { editorAPI } from '../api/editor-api';
 import { useLatest } from '../core/use-latest';
 import { useT } from '../i18n/I18nProvider';
 import { msg, raw, type Message } from '../i18n/translate';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
-import { createTargetDirectory, isSameOrInside, parentOf } from './entry-paths';
-import { validateEntryName, type NameValidation } from './entry-name-validation';
+import { childUri, createTargetDirectory, isSameOrInside, parentOf } from './entry-paths';
+import { validateEntryName, validateEntryPath, type NameValidation } from './entry-name-validation';
 import { ExplorerHeader } from './ExplorerHeader';
 import { FileTree } from './FileTree';
 import { buildTreeRows, locateDraftRow } from './file-tree-rows';
@@ -208,12 +209,20 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   const hasSiblingName = (directoryUri: string, name: string, excludeUri?: string): boolean =>
     siblingEntries(directoryUri).some((entry) => entry.name === name && entry.uri !== excludeUri);
 
-  /** 新建名称校验：共享规则 + 当前落点目录的同名检查，实时反馈到输入框下。 */
+  /**
+   * 新建名称校验：共享的多段路径规则 + 落点目录第一段的冲突检查。
+   * 多段输入（a/b.ts）里，第一段若已存在必须是目录才能继续往下建；
+   * 后续段由主进程落盘时查重（它知道磁盘上的真实状态）。
+   */
   const validateCreateName = (name: string): NameValidation | null => {
-    const issue = validateEntryName(name, t);
+    const issue = validateEntryPath(name, t);
     if (issue) return issue;
-    if (creating && hasSiblingName(creating.directoryUri, name)) {
-      return { message: t('dialog.nameExists', { name }), severity: 'error' };
+    if (!creating) return null;
+    const segments = splitEntryPath(name);
+    const first = siblingEntries(creating.directoryUri).find((entry) => entry.name === segments[0]);
+    if (!first) return null;
+    if (segments.length === 1 || first.type !== 'directory') {
+      return { message: t('dialog.nameExists', { name: segments[0] }), severity: 'error' };
     }
     return null;
   };
@@ -247,15 +256,27 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     setCreating({ kind, directoryUri });
   };
 
-  /** 行内输入提交（回车或失焦且非空）：落盘、刷新、选中；文件额外自动打开。 */
+  /** 行内输入提交（回车或失焦且非空）：落盘、逐级展开、选中；文件额外自动打开。 */
   const submitCreate = async (name: string): Promise<void> => {
     const draft = creating;
     setCreating(undefined);
     if (!root || !draft) return;
     try {
       const result = await editorAPI.createEntry({ uri: draft.directoryUri, grantId: root.grantId, name, kind: draft.kind });
-      await refreshDirectory(draft.directoryUri, true);
-      const entry: DirectoryEntry = { uri: result.uri, name, type: draft.kind };
+      const segments = splitEntryPath(name);
+      const leafName = segments[segments.length - 1] ?? name;
+
+      // 从落点目录开始逐级展开每一段父目录，新条目才能在树里被看到。
+      let currentUri = draft.directoryUri;
+      for (const segment of segments.slice(0, -1)) {
+        currentUri = childUri(currentUri, segment);
+        const page = await editorAPI.readDirectory({ uri: currentUri, grantId: root.grantId });
+        setExpanded((map) => new Map(map).set(currentUri, page.entries));
+      }
+      // 最后刷新新条目所在的目录（单段时就是落点目录），拿到包含它的最新列表。
+      await refreshDirectory(currentUri, true);
+
+      const entry: DirectoryEntry = { uri: result.uri, name: leafName, type: draft.kind };
       setSelected(entry);
       // 新建文件后直接打开（与 VS Code 一致）；目录保持展开 + 选中即可。
       if (draft.kind === 'file') onOpenFile(entry);

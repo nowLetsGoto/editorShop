@@ -136,3 +136,15 @@ describe('新建条目请求校验', () => {
     expect(() => validateCreateEntryRequest(withoutGrant)).toThrow();
   });
 });
+
+describe('新建条目请求中的相对子路径', () => {
+  const base = { uri: '/tmp/root', grantId: 'g1', name: 'a/b/c.ts', kind: 'file' as const };
+
+  it('接受含分隔符的名称', () => {
+    expect(() => validateCreateEntryRequest(base)).not.toThrow();
+  });
+
+  it('拒绝超过 4096 字符的入参（精确字节限制由共享规则负责）', () => {
+    expect(() => validateCreateEntryRequest({ ...base, name: 'a'.repeat(4097) })).toThrow();
+  });
+});

@@ -11,6 +11,15 @@ export function parentOf(uri: string): string {
 }
 
 /**
+ * 拼出子条目的 uri：渲染层不引 node:path，这里沿用路径已有分隔符，
+ * 避免把 Windows 反斜杠路径硬拼成斜杠。
+ */
+export function childUri(parent: string, name: string): string {
+  const separator = parent.includes('\\') && !parent.includes('/') ? '\\' : '/';
+  return `${parent.replace(/[\\/]+$/, '')}${separator}${name}`;
+}
+
+/**
  * 新建条目的落点目录，与主流编辑器的「跟随当前焦点」语义一致：
  * 定位到目录 → 建在它里面；定位到文件 → 建在文件同级目录；没有定位 → 根目录。
  */

@@ -271,10 +271,51 @@ describe('EntryService.create', () => {
     expect(await readFile(target, 'utf8')).toBe('keep');
   });
 
-  it('非法名称直接抛错（带路径分隔符）', async () => {
+  it('路径中含非法段时直接抛错', async () => {
     const root = await makeRoot();
     const { service } = createService();
 
-    await expect(service.create(root, 'nested/a.txt', 'file')).rejects.toThrow('文件名不能包含 / 或 \\');
+    await expect(service.create(root, 'nested/a:b.txt', 'file')).rejects.toThrow('路径中存在无效的文件夹或文件名');
+  });
+});
+
+describe('EntryService.create 相对子路径', () => {
+  it('新建多级目录下的文件：递归建父目录并写入末段', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    const result = await service.create(root, 'a/b/c.txt', 'file');
+
+    expect(result.uri).toBe(path.join(root, 'a', 'b', 'c.txt'));
+    expect(await readFile(result.uri, 'utf8')).toBe('');
+    expect((await stat(path.join(root, 'a', 'b'))).isDirectory()).toBe(true);
+  });
+
+  it('新建多级目录', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    const result = await service.create(root, 'docs/deep/guide', 'directory');
+
+    expect((await stat(result.uri)).isDirectory()).toBe(true);
+    expect((await stat(path.join(root, 'docs', 'deep'))).isDirectory()).toBe(true);
+  });
+
+  it('拒绝 .. 越界，且不在根目录外创建任何东西', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    await expect(service.create(root, '../escape.txt', 'file')).rejects.toThrow('路径中存在无效的文件夹或文件名');
+    expect(await exists(path.join(root, '..', 'escape.txt'))).toBe(false);
+  });
+
+  it('末段重名时拒绝，且不覆盖原内容', async () => {
+    const root = await makeRoot();
+    await mkdir(path.join(root, 'a'));
+    await writeFile(path.join(root, 'a', 'b.txt'), 'keep');
+    const { service } = createService();
+
+    await expect(service.create(root, 'a/b.txt', 'file')).rejects.toThrow('同名文件或文件夹已存在');
+    expect(await readFile(path.join(root, 'a', 'b.txt'), 'utf8')).toBe('keep');
   });
 });
