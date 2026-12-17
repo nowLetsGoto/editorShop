@@ -244,13 +244,19 @@ export const styles = stylex.create({
   searchMark: { color: tokens.background, backgroundColor: tokens.accent },
   sidebarHint: { margin: 0, padding: tokens.spacing3, color: tokens.muted, fontSize: '12px' },
   // 资源管理器「文件」分区的标题栏：标题即折叠开关，动作图标仅在展开态出现。
+  // 侧栏是滚动容器，标题栏吸顶后列表滚动时仍可随时折叠分区或触发新建/刷新；
+  // 必须带不透明底色，否则滚动上去的文件行会从标题文字下方透出来。
   explorerHeader: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 1,
     display: 'flex',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: tokens.spacing1,
     paddingInline: tokens.spacing2,
     paddingBlock: '4px',
+    backgroundColor: tokens.panel,
     color: tokens.text
   },
   explorerToggle: {
