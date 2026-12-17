@@ -186,6 +186,7 @@ export function DiffWorkspace({
               <div {...stylex.props(styles.diffPaneSlot)}>
                 <EditorPane
                   document={document}
+                  groupId="diff"
                   preferences={preferences}
                   blame={blame}
                   diffRanges={ready ? session.diff.modifiedRanges : undefined}

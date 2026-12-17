@@ -62,6 +62,7 @@ import { dialogAdapter } from '../platform/dialog';
 import { pathAdapter } from '../platform/path';
 import { securityAdapter } from '../platform/security';
 import { GrantRegistry } from '../grants/grant-registry';
+import type { OpenSelection } from '../../shared/protocol';
 
 interface WatchSubscription {
   ownerId: number;
@@ -90,14 +91,9 @@ export class IpcRouter {
   ) {}
 
   register(): void {
-    ipcMain.handle('editor.chooseFile', (event) => {
+    ipcMain.handle('editor.chooseFiles', async (event) => {
       assertTrustedSender(event);
-      return this.choose('file');
-    });
-
-    ipcMain.handle('editor.chooseFolder', (event) => {
-      assertTrustedSender(event);
-      return this.choose('folder');
+      return this.chooseFiles(event.sender);
     });
 
     ipcMain.handle('editor.chooseSaveTarget', async (event, initial: unknown) => {
@@ -105,7 +101,9 @@ export class IpcRouter {
       if (initial !== undefined) validateString(initial);
       const uri = await dialogAdapter.chooseSaveTarget(typeof initial === 'string' ? initial : undefined);
       if (!uri) return null;
-      const selection = this.grants.grantForPath(uri, 'file');
+      // 授权归属发起对话框的窗口，窗口销毁时随其他会话资源一并回收。
+      this.trackSender(event.sender);
+      const selection = this.grants.grantForPath(uri, 'file', event.sender.id);
       return { uri: selection.uri, grantId: selection.grantId, expectedDisk: await this.files.stat(uri) };
     });
 
@@ -489,12 +487,15 @@ export class IpcRouter {
       this.terminals.dispose(terminalId);
     }
     this.watchedSenders.delete(ownerId);
+    this.grants.revokeByOwner(ownerId);
   }
 
-  private async choose(kind: 'file' | 'folder'): Promise<{ grantId: string; uri: string } | null> {
-    const uri = kind === 'file' ? await dialogAdapter.chooseFile() : await dialogAdapter.chooseFolder();
-    if (!uri) return null;
-    return this.grants.grantForPath(uri, kind === 'file' ? 'file' : 'directory');
+  /** 对话框可能一次选多个文件：每个路径各签发一份授权，渲染层据此逐个打开。 */
+  private async chooseFiles(sender: IpcMainInvokeEvent['sender']): Promise<OpenSelection[]> {
+    const uris = await dialogAdapter.chooseFiles();
+    if (uris.length === 0) return [];
+    this.trackSender(sender);
+    return uris.map((uri) => this.grants.grantForPath(uri, 'file', sender.id));
   }
 }
 

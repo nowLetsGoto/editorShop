@@ -1,5 +1,21 @@
-import * as nodePty from 'node-pty';
+import type * as NodePty from 'node-pty';
 import type { ShellProfile } from '../../shared/protocol';
+
+type NodePtyModule = typeof NodePty;
+
+let nodePty: NodePtyModule | undefined;
+
+/**
+ * node-pty 是原生模块，顶层加载会常驻内存并为每个窗口付出初始化成本。
+ * 只有真正创建终端时才 require，未使用终端的窗口不加载它。
+ */
+function loadNodePty(): NodePtyModule {
+  if (!nodePty) {
+    // 主进程产物是 CJS，运行时按外部依赖 require；类型由静态 import type 提供。
+    nodePty = require('node-pty') as NodePtyModule;
+  }
+  return nodePty;
+}
 
 // macOS 自带的 bash/zsh 都是固定路径；default 用登录 shell（用户 SHELL）。
 export function resolveShell(profile: ShellProfile, fallback: string): string {
@@ -32,7 +48,7 @@ export interface PtyFactory {
 export const ptyFactory: PtyFactory = {
   spawn({ shell, cwd, cols, rows, env }) {
     // macOS 下按登录 shell 启动，才能拿到用户正常的 PATH 与提示符（与主流编辑器一致）。
-    const session = nodePty.spawn(shell, ['-l'], {
+    const session = loadNodePty().spawn(shell, ['-l'], {
       name: 'xterm-256color',
       cols,
       rows,

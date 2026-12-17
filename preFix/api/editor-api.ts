@@ -7,7 +7,6 @@ import type {
   DirectoryPage,
   EntryRef,
   ExternalChange,
-  FolderSelection,
   GitBlameLine,
   GitBlameRequest,
   GitCommitFileSidesRequest,
@@ -31,6 +30,7 @@ import type {
   OpenDroppedPayload,
   OpenSelection,
   Preferences,
+  ProcessMemoryMetric,
   RenameEntryRequest,
   ReplaceOutcome,
   ReplaceRequest,
@@ -46,8 +46,10 @@ import type {
 } from '../../shared/protocol';
 
 export interface RendererEditorAPI {
-  chooseFile(): Promise<OpenSelection | null>;
-  chooseFolder(): Promise<FolderSelection | null>;
+  chooseFiles(): Promise<OpenSelection[]>;
+  /** 选择文件夹并由主进程按多窗口规则打开；渲染层无需也不应自行切换 root。 */
+  chooseFolder(): Promise<void>;
+  newWindow(): Promise<void>;
   chooseSaveTarget(initial?: string): Promise<SaveSelection | null>;
   readDocument(payload: { id: string; uri: string; grantId: string }): Promise<OpenResult>;
   readDirectory(payload: { uri: string; grantId: string; cursor?: string }): Promise<DirectoryPage>;
@@ -95,6 +97,10 @@ export interface RendererEditorAPI {
   onExternal(documentId: string, listener: (value: ExternalChange) => void): () => void;
   onOpenDropped(listener: (payload: OpenDroppedPayload) => void): () => void;
   notifyReady(): void;
+  reportWorkspace(uri: string | null): void;
+  openPaths(paths: string[]): Promise<void>;
+  getPathForFile(file: File): string;
+  getProcessMetrics(): Promise<ProcessMemoryMetric[]>;
 }
 
 declare global {

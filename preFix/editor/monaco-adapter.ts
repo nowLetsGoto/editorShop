@@ -1,9 +1,7 @@
 import { monaco } from './monaco-runtime';
-import type { DocumentController } from '../core/document-controller';
 import type { GitBlameLine, GitLineRange, Preferences } from '../../shared/protocol';
 import { toMonacoOptions } from './monaco-options';
 import { MONACO_SCROLLBAR } from './scrollbar';
-import { languageFor } from './language';
 import { blameDecorations } from './blame-decoration';
 import { createDiffGapZones, type DiffGapZones } from './diff-gap-zones';
 import { attachScrollLink, type ScrollLink } from '../workbench/scroll-sync';
@@ -22,8 +20,8 @@ export type EditorCommand =
 
 export class MonacoAdapter {
   private editor: monaco.editor.IStandaloneCodeEditor | undefined;
+  /** 共享的文本模型：生命周期属于文档（DocumentModelPool），本适配器只借用不释放。 */
   private model: monaco.editor.ITextModel | undefined;
-  private changeSubscription: monaco.IDisposable | undefined;
   private blameProvider: ((line: number) => Promise<GitBlameLine | null>) | undefined;
   private blameDecorations: monaco.editor.IEditorDecorationsCollection | undefined;
   private blameSubscription: monaco.IDisposable | undefined;
@@ -53,18 +51,16 @@ export class MonacoAdapter {
       : undefined;
   }
 
-  attach(element: HTMLElement, document: DocumentController, preferences: Preferences): void {
+  /** 在给定宿主元素上创建绑定到共享 model 的编辑器视图；model 由调用方持有与释放。 */
+  attach(element: HTMLElement, model: monaco.editor.ITextModel, preferences: Preferences): void {
     this.dispose();
+    this.model = model;
 
-    this.model = monaco.editor.createModel(
-      document.value,
-      languageFor(document.uri)
-    );
     // Monaco 的主题是全局状态（monaco.editor.setTheme 对所有编辑器生效）：
     // create 时省略 theme 才能继承当前全局主题，写死 'vs-dark' 会在切页签/重开文件时
     // 覆盖掉已经生效的主题。
     this.editor = monaco.editor.create(element, {
-      model: this.model,
+      model,
       automaticLayout: true,
       minimap: { enabled: false },
       scrollBeyondLastLine: false,
@@ -82,41 +78,19 @@ export class MonacoAdapter {
 
     this.gapZones = createDiffGapZones(this.editor);
     this.gapZones.apply(this.diffGaps);
+  }
 
-    this.changeSubscription = this.model.onDidChangeContent((event) => {
-      if (event.isFlush) return;
+  /** 保存当前视图状态（光标、选区、滚动、折叠），供切回该组时恢复。 */
+  saveViewState(): monaco.editor.ICodeEditorViewState | null {
+    return this.editor?.saveViewState() ?? null;
+  }
 
-      const edits = event.changes.map((change) => ({
-        startUtf16: this.model?.getOffsetAt({
-          lineNumber: change.range.startLineNumber,
-          column: change.range.startColumn
-        }) ?? 0,
-        endUtf16: this.model?.getOffsetAt({
-          lineNumber: change.range.endLineNumber,
-          column: change.range.endColumn
-        }) ?? 0,
-        text: change.text
-      }));
-
-      try {
-        document.applyEdits(edits);
-      } catch {
-        this.model?.setValue(document.value);
-      }
-    });
+  restoreViewState(state: monaco.editor.ICodeEditorViewState | null | undefined): void {
+    if (state) this.editor?.restoreViewState(state);
   }
 
   focus(): void {
     this.editor?.focus();
-  }
-
-  /**
-   * 磁盘内容替换当前正文：setValue 是 flush 事件，不会回写成用户编辑，
-   * 撤销栈随模型重置——这正是外部重载的语义。
-   */
-  replaceContent(text: string): void {
-    if (!this.model || this.model.getValue() === text) return;
-    this.model.setValue(text);
   }
 
   // 偏好变化时只更新选项，不重建编辑器（重建会丢光标与撤销栈）。
@@ -227,12 +201,10 @@ export class MonacoAdapter {
     this.blameDecorations?.clear();
     this.diffDecorations?.clear();
     this.gapZones?.dispose();
-    this.changeSubscription?.dispose();
     this.scrollSubscription?.dispose();
     this.blurSubscription?.dispose();
+    // 只销毁视图：共享 model 由 DocumentModelPool 随文档关闭统一释放，切标签/关分屏都不能动它。
     this.editor?.dispose();
-    this.model?.dispose();
-    this.changeSubscription = undefined;
     this.scrollSubscription = undefined;
     this.blurSubscription = undefined;
     this.blameSubscription = undefined;

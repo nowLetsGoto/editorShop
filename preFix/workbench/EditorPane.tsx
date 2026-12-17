@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import type { DocumentController } from '../core/document-controller';
 import type { EditorCommand, MonacoAdapter } from '../editor/monaco-adapter';
+import { documentModels } from '../editor/document-model-pool';
+import { readViewState, saveViewState } from './view-state-store';
 import type { BlameSource, GitBlameLine, GitLineRange, Preferences } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
 import * as stylex from '@stylexjs/stylex';
@@ -27,8 +29,10 @@ export type BlameProvider = (
   revision?: string
 ) => Promise<GitBlameLine | null>;
 
-export function EditorPane({ document, reveal, revealLine, revealNonce, preferences, blame, diffRanges, diffGaps, fillAvailableSpace = false, scrollLink, onBlur }: {
+export function EditorPane({ document, groupId, reveal, revealLine, revealNonce, preferences, blame, diffRanges, diffGaps, fillAvailableSpace = false, scrollLink, onBlur }: {
   document: DocumentController | undefined;
+  /** 所在编辑组 id：视图状态按「组 + 文档」隔离，同一文档分屏时两组各自记光标与滚动。 */
+  groupId: string;
   reveal?: RevealTarget;
   /** 只把视图滚到这一行（不动光标、不抢焦点）：差异双栏打开时两侧对齐用。 */
   revealLine?: number;
@@ -84,10 +88,15 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
     const onFind = (): void => openFind?.();
     window.addEventListener('editor.find', onFind);
 
-    void import('../editor/monaco-adapter').then(({ MonacoAdapter: Adapter }) => {
+    void import('../editor/monaco-adapter').then(async ({ MonacoAdapter: Adapter }) => {
       if (disposed) return;
+      // model 由池按文档异步创建并共享，Monaco 运行时只在这里首次需要时才加载。
+      const model = await documentModels.acquire(document);
+      // 加载期间文档可能已被关闭并释放 model，此时不能再把已销毁的 model 绑到视图上。
+      if (disposed || model.isDisposed()) return;
       const adapter = new Adapter();
-      adapter.attach(element, document, preferencesRef.current);
+      adapter.attach(element, model, preferencesRef.current);
+      adapter.restoreViewState(readViewState(groupId, document.id));
       adapterRef.current = adapter;
       openFind = () => adapter.find();
       adapter.setBlameProvider(blameRef.current);
@@ -106,21 +115,14 @@ export function EditorPane({ document, reveal, revealLine, revealNonce, preferen
     return () => {
       disposed = true;
       window.removeEventListener('editor.find', onFind);
+      // 切标签/收起组时保存视图状态：共享 model 仍活着，撤销栈也随之保留。
+      saveViewState(groupId, document.id, adapterRef.current?.saveViewState());
       adapterRef.current?.dispose();
       adapterRef.current = undefined;
     };
-  }, [document]);
+  }, [document, groupId]);
 
-  // 磁盘重载是唯一需要回灌模型的路径：用户敲键时模型本身就是源头，不能反向覆盖。
-  useEffect(() => {
-    if (!document) return undefined;
-    let seen = document.externalRevision;
-    return document.subscribe(() => {
-      if (document.externalRevision === seen) return;
-      seen = document.externalRevision;
-      adapterRef.current?.replaceContent(document.value);
-    });
-  }, [document]);
+  // 磁盘重载由 DocumentModelPool 同步到共享 model，所有绑定视图自动更新，无需视图层再订阅。
 
   // 偏好变化只更新编辑器选项，不重新 attach（重建会丢光标与撤销栈）。
   useEffect(() => {

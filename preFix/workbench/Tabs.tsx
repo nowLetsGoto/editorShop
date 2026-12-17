@@ -1,6 +1,6 @@
 import * as stylex from '@stylexjs/stylex';
 import { styles } from '../styles/workbench.stylex';
-import { IconClose } from './icons';
+import { IconClose, IconSplit } from './icons';
 import { FileTypeIcon } from './FileTypeIcon';
 import { useT } from '../i18n/I18nProvider';
 
@@ -12,15 +12,19 @@ export interface TabItem {
   dirty?: boolean;
 }
 
-export function Tabs({ items, activeUri, onSelect, onClose }: {
+export function Tabs({ items, activeUri, onSelect, onClose, onSplit, groupLabel }: {
   items: TabItem[];
   activeUri: string | undefined;
   onSelect: (uri: string) => void;
   onClose: (uri: string) => void;
+  /** 提供时在标签栏右侧渲染「在右侧拆分」按钮；单组/差异视图可不传。 */
+  onSplit?: () => void;
+  /** 无障碍：多编辑组时用来区分每一组的标签栏。 */
+  groupLabel?: string;
 }): JSX.Element {
   const t = useT();
   return (
-    <div role="tablist" {...stylex.props(styles.tabs)}>
+    <div role="tablist" aria-label={groupLabel} {...stylex.props(styles.tabs)}>
       {items.map((item) => {
         const selected = item.uri === activeUri;
         return (
@@ -58,6 +62,17 @@ export function Tabs({ items, activeUri, onSelect, onClose }: {
           </div>
         );
       })}
+      {onSplit && (
+        <button
+          type="button"
+          aria-label={t('editor.splitRight')}
+          title={t('editor.splitRight')}
+          {...stylex.props(styles.tabSplitButton)}
+          onClick={onSplit}
+        >
+          <IconSplit />
+        </button>
+      )}
     </div>
   );
 }

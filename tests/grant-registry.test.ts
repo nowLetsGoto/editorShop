@@ -54,6 +54,23 @@ describe('GrantRegistry', () => {
     await expect(registry.assert(grant.id, temporaryRoot, 'read')).rejects.toThrow('授权不存在');
   });
 
+  // 窗口销毁后必须回收它名下签发的所有授权，否则授权表会随多窗口会话持续增长。
+  it('revokeByOwner 只回收指定窗口名下的授权', async () => {
+    temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'editor-grant-'));
+    const firstFile = path.join(temporaryRoot, 'first.txt');
+    const secondFile = path.join(temporaryRoot, 'second.txt');
+    await writeFile(firstFile, 'first');
+    await writeFile(secondFile, 'second');
+    const registry = new GrantRegistry();
+
+    const first = registry.grantForPath(firstFile, 'file', 1);
+    const second = registry.grantForPath(secondFile, 'file', 2);
+    registry.revokeByOwner(1);
+
+    await expect(registry.assert(first.grantId, first.uri, 'read')).rejects.toThrow('授权不存在');
+    await expect(registry.assert(second.grantId, second.uri, 'read')).resolves.toBeTruthy();
+  });
+
   // 为什么测这个：Dock 拖放与对话框选择共用 grantForPath，签发的 write grant 必须既能写也能读，
   // 否则渲染层拿到拖放 grant 后的只读操作会被 assert 拒绝。
   it('grantForPath 为文件签发可写可读授权', async () => {

@@ -10,13 +10,15 @@ export interface Grant {
   root: string;
   mode: GrantMode;
   kind: GrantKind;
+  /** 签发这张授权的窗口 id：窗口关闭时按 owner 整批回收，避免授权表随会话无限增长。 */
+  ownerId?: number;
 }
 
 export class GrantRegistry {
   private readonly grants = new Map<string, Grant>();
 
-  create(root: string, mode: GrantMode, kind: GrantKind = 'directory'): Grant {
-    const grant = { id: crypto.randomUUID(), root: path.resolve(root), mode, kind };
+  create(root: string, mode: GrantMode, kind: GrantKind = 'directory', ownerId?: number): Grant {
+    const grant = { id: crypto.randomUUID(), root: path.resolve(root), mode, kind, ownerId };
     this.grants.set(grant.id, grant);
     return grant;
   }
@@ -26,12 +28,19 @@ export class GrantRegistry {
    * mode='write' 是打开文件/文件夹的统一策略：choose、chooseSaveTarget 与 Dock 拖放三条入口一致，
    * 因此这里固定 write，调用方只需给出路径与条目类型。
    */
-  grantForPath(uri: string, kind: GrantKind): { uri: string; grantId: string } {
-    return { uri, grantId: this.create(uri, 'write', kind).id };
+  grantForPath(uri: string, kind: GrantKind, ownerId?: number): { uri: string; grantId: string } {
+    return { uri, grantId: this.create(uri, 'write', kind, ownerId).id };
   }
 
   revoke(id: string): void {
     this.grants.delete(id);
+  }
+
+  /** 回收某窗口签发的全部授权：窗口销毁后它持有的路径权限不应继续有效。 */
+  revokeByOwner(ownerId: number): void {
+    for (const [id, grant] of this.grants) {
+      if (grant.ownerId === ownerId) this.grants.delete(id);
+    }
   }
 
   async assert(id: string, target: string, mode: GrantMode): Promise<Grant> {

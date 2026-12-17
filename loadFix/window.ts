@@ -26,20 +26,8 @@ export function registerAssetProtocol(): void {
   });
 }
 
-export function createWindow(): BrowserWindow {
-  const window = new BrowserWindow({
-    ...platformProfile.window,
-    webPreferences: {
-      preload: path.join(__dirname, 'preload.cjs'),
-      nodeIntegration: false,
-      contextIsolation: true,
-      sandbox: true,
-      spellcheck: false
-    }
-  });
-
-  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  window.webContents.on('will-navigate', (event) => event.preventDefault());
+/** 全局会话安全策略：只跑一次，避免每建一个窗口就叠加一层重复监听。 */
+export function registerSessionPolicy(): void {
   session.defaultSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, (details, callback) => {
     if (!details.url.startsWith('http')) {
       callback({ cancel: false });
@@ -54,6 +42,24 @@ export function createWindow(): BrowserWindow {
     }
     callback({ cancel: app.isPackaged || !isDevelopmentOrigin });
   });
+}
+
+export function createWindow(position?: { x: number; y: number }): BrowserWindow {
+  const window = new BrowserWindow({
+    ...platformProfile.window,
+    // 多窗口级联偏移由 WindowManager 计算后传入，落位在默认尺寸之后。
+    ...position,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.cjs'),
+      nodeIntegration: false,
+      contextIsolation: true,
+      sandbox: true,
+      spellcheck: false
+    }
+  });
+
+  window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  window.webContents.on('will-navigate', (event) => event.preventDefault());
 
   if (app.isPackaged) {
     void window.loadURL(`${APP_SCHEME}://${APP_HOST}/`);

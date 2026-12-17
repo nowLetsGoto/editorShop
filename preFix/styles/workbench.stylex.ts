@@ -400,7 +400,9 @@ export const styles = stylex.create({
     minWidth: 0,
     minHeight: 0,
     display: 'grid',
-    gridTemplateRows: '36px minmax(0, 1fr)',
+    // 标签栏已经下放到每个编辑组内部，主区域不再需要独立的 36px 标签轨；
+    // 内容区（EditorGroups / DiffWorkspace）独占 1fr，终端面板作为第二个子项落入隐式 auto 行。
+    gridTemplateRows: 'minmax(0, 1fr)',
     backgroundColor: tokens.background
   },
   // 双栏 diff 没有公共 Tabs 行：首轨给工作区，第二轨仅容纳可选的底部面板。
@@ -463,6 +465,83 @@ export const styles = stylex.create({
     borderTopWidth: 2,
     borderTopStyle: 'solid',
     borderTopColor: tokens.accent
+  },
+  // 拆分按钮贴在标签栏右侧；不参与标签滚动内容，避免标签多时被挤掉。
+  tabSplitButton: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+    marginInlineStart: 'auto',
+    paddingBlock: tokens.spacing2,
+    paddingInline: tokens.spacing3,
+    borderWidth: 0,
+    backgroundColor: tokens.panel,
+    color: tokens.muted,
+    cursor: 'pointer',
+    ':hover': { color: tokens.text, backgroundColor: tokens.elevated },
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
+  },
+  // 多个编辑组横向排列；组间分隔条由 ResizableSplit 插入。
+  editorSplitRoot: {
+    display: 'flex',
+    flexGrow: 1,
+    minWidth: 0,
+    minHeight: 0,
+    overflow: 'hidden'
+  },
+  editorSplitPane: {
+    display: 'flex',
+    flexDirection: 'column',
+    minWidth: 0,
+    minHeight: 0,
+    overflow: 'hidden'
+  },
+  editorSplitDivider: {
+    position: 'relative',
+    flexShrink: 0,
+    width: '6px',
+    backgroundColor: tokens.background,
+    cursor: 'col-resize',
+    touchAction: 'none',
+    '::before': {
+      content: '""',
+      position: 'absolute',
+      top: 0,
+      bottom: 0,
+      left: '50%',
+      width: '1px',
+      transform: 'translateX(-50%)',
+      backgroundColor: tokens.border
+    },
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
+  },
+  editorGroup: {
+    display: 'grid',
+    // 与旧版主区域一致：标签栏固定 36px，剩余高度全部交给组内内容（编辑器/设置页/差异/空态）。
+    // 用 grid 而不是 flex 列，内容子项默认 stretch，Monaco 宿主元素才能拿到确定的像素高度。
+    gridTemplateRows: '36px minmax(0, 1fr)',
+    flexGrow: 1,
+    minWidth: 0,
+    minHeight: 0,
+    overflow: 'hidden',
+    backgroundColor: tokens.background
+  },
+  // 多组时用 1px 内描边提示焦点归属；outline 不参与布局，不会引起抖动。
+  // 单组不挂这个样式：主区域只有一个组时描边只会在左右两侧留下两条多余的蓝线。
+  editorGroupActive: {
+    outlineWidth: 1,
+    outlineStyle: 'solid',
+    outlineColor: tokens.accent,
+    outlineOffset: -1
+  },
+  editorGroupEmpty: {
+    flexGrow: 1,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    color: tokens.muted,
+    fontSize: '12px'
   },
   tree: { listStyle: 'none', padding: tokens.spacing2, margin: 0 },
   // 被剪切的条目降低不透明度，作为「已剪切」的可见反馈。

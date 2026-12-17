@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import * as stylex from '@stylexjs/stylex';
 import {
   defaultPreferences,
@@ -8,6 +8,8 @@ import {
   type GitCommitSummary,
   type GitChangeKind,
   type GitRootRequest,
+  type OpenDroppedPayload,
+  type OpenSelection,
   type Preferences,
   type SaveSelection
 } from '../shared/protocol';
@@ -40,11 +42,30 @@ import { changeCount, absolutePath, fileName, relativePath } from './workbench/g
 import { SearchPanel } from './workbench/SearchPanel';
 import { SettingsPage } from './workbench/SettingsPage';
 import { SETTINGS_URI } from './workbench/tab-uris';
-import { TerminalPanel, type TerminalRequest } from './workbench/TerminalPanel';
+import type { TerminalRequest } from './workbench/TerminalPanel';
 import { SplitPane } from './workbench/SplitPane';
 import { isSameOrInside } from './workbench/entry-paths';
 import { IconFiles, IconSearch, IconSettings, IconSourceControl } from './workbench/icons';
-import { Tabs, pickNextActiveUri } from './workbench/Tabs';
+import { Tabs, type TabItem } from './workbench/Tabs';
+import { EditorGroups } from './workbench/EditorGroups';
+import {
+  activateTab,
+  activeGroup,
+  allUris,
+  closeTab,
+  createInitialLayout,
+  findGroupWithUri,
+  focusGroup,
+  focusUri,
+  openUri,
+  openUriInGroup,
+  removeUris,
+  replaceUri,
+  splitGroup,
+  type EditorLayoutState
+} from './workbench/editor-layout';
+import { documentModels } from './editor/document-model-pool';
+import { clearViewStatesForDocument } from './workbench/view-state-store';
 import { IconThemeProvider, useIconThemeLoader } from './workbench/IconThemeProvider';
 import type { IconThemeSummary } from '../shared/icon-theme';
 import { ConfirmDialog } from './workbench/ConfirmDialog';
@@ -60,6 +81,11 @@ import { AccessibleDialog } from './ui/radix-boundary';
 import { styles } from './styles/workbench.stylex';
 import { themeClasses } from './styles/themes.stylex';
 import { useTheme } from './theme/use-theme';
+
+// 终端与 xterm 只在用户第一次打开集成终端时才加载：空窗口/未用终端的窗口不再解析 xterm。
+const TerminalPanel = lazy(() =>
+  import('./workbench/TerminalPanel').then((module) => ({ default: module.TerminalPanel }))
+);
 
 const registry = new DocumentRegistry();
 const documentGrants = new Map<string, string>();
@@ -79,15 +105,17 @@ interface RootSelection {
 const BUILTIN_COMMANDS: CommandEntry[] = [
   { command: COMMANDS.openFile, title: zhT('toolbar.openFile') },
   { command: COMMANDS.openFolder, title: zhT('toolbar.openFolder') },
+  { command: COMMANDS.newWindow, title: zhT('window.new'), keybinding: 'meta+shift+n' },
   { command: COMMANDS.save, title: zhT('common.save') },
   { command: COMMANDS.saveAs, title: zhT('toolbar.saveAs') },
-  { command: COMMANDS.find, title: zhT('common.find'), keybinding: 'meta+f' }
+  { command: COMMANDS.find, title: zhT('common.find'), keybinding: 'meta+f' },
+  { command: COMMANDS.splitEditor, title: zhT('editor.split'), keybinding: 'meta+\\' }
 ];
 
 export function App(): JSX.Element {
   const t = useT();
   const [documents, setDocuments] = useState<DocumentController[]>([]);
-  const [activeUri, setActiveUri] = useState<string>();
+  const [layout, setLayout] = useState<EditorLayoutState>(createInitialLayout);
   const [root, setRoot] = useState<RootSelection>();
   type SidebarView = 'files' | 'search' | 'git';
   const [sidebarView, setSidebarView] = useState<SidebarView>('files');
@@ -98,6 +126,7 @@ export function App(): JSX.Element {
   const [notice, setNotice] = useState<string>();
   const [toast, setToast] = useState<ToastMessage>();
   const [closingDirty, setClosingDirty] = useState<string>();
+  const [closingGroupId, setClosingGroupId] = useState<string>();
   const [preferences, setPreferences] = useState<Preferences>(defaultPreferences);
   // 图标主题：id 来自偏好，数据由主进程按 id 加载。加载失败时保持 undefined，
   // 所有图标自动走内置矢量兜底——图标缺失不该影响编辑，更不该报错打断用户。
@@ -113,9 +142,11 @@ export function App(): JSX.Element {
     return () => { active = false; };
   }, []);
 
-  // 设置页签是否出现在标签栏；它不是文档，不进入文档注册表。
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  // 设置页签是否出现在标签栏由布局派生：任一编辑组包含它即视为打开。
+  const settingsOpen = useMemo(() => allUris(layout).includes(SETTINGS_URI), [layout]);
   const [terminalRequest, setTerminalRequest] = useState<TerminalRequest>();
+  // 首次打开终端后懒加载模块保持挂载，保留 xterm 会话实例与滚动历史。
+  const [terminalMounted, setTerminalMounted] = useState(false);
 
   // 写操作串行化：连点会同时起两个 git 进程抢 index.lock，表现为莫名的「操作失败」。
   const [gitBusy, setGitBusy] = useState(false);
@@ -144,6 +175,8 @@ export function App(): JSX.Element {
   // 提交图跟着 Git 状态一起刷新：提交/暂存/撤回后 status 会变，图也就跟着变。
   const [gitRefreshKey, setGitRefreshKey] = useState(0);
 
+  const currentGroup = activeGroup(layout);
+  const activeUri = currentGroup.activeUri;
   const active = useMemo(
     () => documents.find((candidate) => candidate.uri === activeUri),
     [documents, activeUri]
@@ -201,6 +234,16 @@ export function App(): JSX.Element {
     documentWatchManager.dispose();
   }, []);
 
+  // 主进程据此判断本窗口是否为空窗口、当前打开的是哪个文件夹（同目录去重、空窗口复用）。
+  useEffect(() => {
+    editorAPI.reportWorkspace(root?.uri ?? null);
+  }, [root?.uri]);
+
+  // 窗口标题带当前文件夹名：同时打开多个文件夹窗口时，Dock/窗口切换里才区分得出来。
+  useEffect(() => {
+    document.title = root ? `${fileName(root.uri)} — ${t('app.title')}` : t('app.title');
+  }, [root?.uri, t]);
+
   // 偏好只影响显示与编辑选项；读取失败时沿用内置默认值即可，不必打断启动。
   useEffect(() => {
     void editorAPI.readPreferences().then(setPreferences).catch(() => undefined);
@@ -213,17 +256,77 @@ export function App(): JSX.Element {
     });
   };
 
-  const openDocument = async (uri: string, grantId: string): Promise<DocumentController> => {
+  /** 普通打开前的公共重置：放弃旧差异请求，收起单文件差异浮层。 */
+  const beginNormalOpen = (): void => {
     diffSessionNonce.current += 1;
     setDiffWorkspaceStatus('idle');
+    setDiffTarget(undefined);
+  };
+
+  /** 读盘并登记单个文档（已打开则复用），返回可编辑的 DocumentController。 */
+  const readAndRegisterDocument = async (uri: string, grantId: string): Promise<DocumentController> => {
+    const existing = registry.get(uri);
+    if (existing) {
+      documentGrants.set(existing.id, grantId);
+      return existing;
+    }
     const result = await editorAPI.readDocument({ id: createId(), uri, grantId });
     const controller = registry.open(result, t);
     documentGrants.set(controller.id, grantId);
-    setDocuments(registry.all());
-    setActiveUri(controller.uri);
-    setDiffTarget(undefined);
-
     await watchDocument(controller, grantId);
+    return controller;
+  };
+
+  /**
+   * 批量打开多个文件：逐个读盘并登记，单个失败不影响其他文件；
+   * 全部追加到目标编辑组（默认当前活动组），只激活首个成功项，其余作为后台标签。
+   */
+  const openDocuments = async (
+    selections: OpenSelection[],
+    options: { activateFirst?: boolean; groupId?: string } = {}
+  ): Promise<DocumentController[]> => {
+    if (selections.length === 0) return [];
+    beginNormalOpen();
+    const opened: DocumentController[] = [];
+    for (const selection of selections) {
+      try {
+        opened.push(await readAndRegisterDocument(selection.uri, selection.grantId));
+      } catch {
+        // 单个文件读取失败只计入失败数，不阻断同批其余文件。
+      }
+    }
+    if (opened.length < selections.length) {
+      setNotice(t('notice.openFilesFailed', { count: selections.length - opened.length }));
+    }
+    if (opened.length === 0) return [];
+    setDocuments(registry.all());
+    setLayout((current) => {
+      // 目标组在写回时再解析：读盘期间用户可能已聚焦/收起了某个组，避免把标签放进已不存在的组。
+      const targetGroupId = options.groupId ?? current.activeGroupId;
+      return opened.reduce(
+        (next, controller, index) => openUri(next, controller.uri, {
+          groupId: targetGroupId,
+          activate: index === 0 && options.activateFirst !== false
+        }),
+        current
+      );
+    });
+    return opened;
+  };
+
+  /** 普通打开单个文件并激活它：文件树、搜索定位、另存为入口共用。 */
+  const openDocument = async (
+    uri: string,
+    grantId: string,
+    options: { activate?: boolean; groupId?: string } = {}
+  ): Promise<DocumentController> => {
+    beginNormalOpen();
+    const controller = await readAndRegisterDocument(uri, grantId);
+    setDocuments(registry.all());
+    setLayout((current) => openUri(current, controller.uri, {
+      groupId: options.groupId ?? current.activeGroupId,
+      activate: options.activate !== false
+    }));
     return controller;
   };
 
@@ -234,25 +337,26 @@ export function App(): JSX.Element {
   };
 
   /**
-   * 把一次「打开选择」落到应用状态：关差异、切根、文件则读正文。
-   * 命令面板打开文件/打开文件夹与 Dock 拖放共用此函数，
-   * 打开逻辑只此一份，避免多处副本各自漂移。
-   * uri / grantId 由调用方备好（系统对话框或 Dock 拖放授权），这里不再申请授权。
+   * 把主进程投递的一批打开条目落到当前窗口：
+   * 目录条目设置本窗口工作区根，文件条目批量作为标签打开；打开新工作区/文件时结束旧 diff 会话。
    */
-  const applyOpenSelection = async (
-    selection: { uri: string; grantId: string },
-    kind: 'file' | 'directory'
-  ): Promise<void> => {
+  const applyDroppedPayload = async (payload: OpenDroppedPayload): Promise<void> => {
+    if (payload.entries.length === 0) return;
     closeDiffSession();
-    setRoot({ uri: selection.uri, grantId: selection.grantId, kind });
-    // 目录内容交给 ExplorerPane 自行读取；只有文件需要立刻读正文并建立外部变更监视。
-    if (kind === 'file') await openDocument(selection.uri, selection.grantId);
+    const directory = payload.entries.find((entry) => entry.kind === 'directory');
+    if (directory) {
+      setRoot({ uri: directory.uri, grantId: directory.grantId, kind: 'directory' });
+    }
+    const files = payload.entries.filter((entry) => entry.kind === 'file');
+    if (files.length > 0) {
+      await openDocuments(files.map((entry) => ({ uri: entry.uri, grantId: entry.grantId })));
+    }
   };
 
-  // 订阅只建立一次，但回调用到的 t / showToast / applyOpenSelection 会随语言与状态更新。
+  // 订阅只建立一次，但回调用到的 t / showToast / applyDroppedPayload 会随语言与状态更新。
   // 用 useLatest 提升成稳定引用，避免闭包冻结在挂载那一刻（与下方 keyHandler 同一手法）。
   const openDropped = useLatest({
-    apply: applyOpenSelection,
+    apply: applyDroppedPayload,
     notice: setNotice,
     toast: showToast,
     t
@@ -263,7 +367,7 @@ export function App(): JSX.Element {
     // 顺序颠倒会让第一批拖放没有监听者而永久丢失。
     const unsubscribe = editorAPI.onOpenDropped((payload) => {
       const handlers = openDropped.current;
-      void handlers.apply(payload, payload.kind).catch((error: unknown) => {
+      void handlers.apply(payload).catch((error: unknown) => {
         handlers.notice(errorMessage(error, handlers.t('notice.openDroppedFailed')));
       });
       if (payload.ignoredCount > 0) {
@@ -320,23 +424,32 @@ export function App(): JSX.Element {
     controller.reloadFromDisk(snapshot.text, snapshot.disk, snapshot.meta);
   };
 
+  // 一次可选择多个文件：全部打开为标签，但不会替换当前工作区文件夹（root 只由打开文件夹决定）。
   const openFile = async (): Promise<void> => {
     try {
-      const selection = await editorAPI.chooseFile();
-      if (!selection) return;
-      await applyOpenSelection(selection, 'file');
+      const selections = await editorAPI.chooseFiles();
+      if (selections.length === 0) return;
+      await openDocuments(selections);
     } catch (error) {
       setNotice(errorMessage(error, t('notice.openFileFailed')));
     }
   };
 
+  // 打开文件夹交给主进程按多窗口规则路由：空窗口复用，已有工作区的窗口会新开窗口。
   const openFolder = async (): Promise<void> => {
     try {
-      const selection = await editorAPI.chooseFolder();
-      if (!selection) return;
-      await applyOpenSelection(selection, 'directory');
+      await editorAPI.chooseFolder();
     } catch (error) {
       setNotice(errorMessage(error, t('notice.openFolderFailed')));
+    }
+  };
+
+  // 新建一个空窗口，不附带任何打开请求。
+  const createNewWindow = async (): Promise<void> => {
+    try {
+      await editorAPI.newWindow();
+    } catch (error) {
+      setNotice(errorMessage(error, t('window.new')));
     }
   };
 
@@ -370,7 +483,8 @@ export function App(): JSX.Element {
       });
 
       if (outcome.state === 'committed') {
-        const identityChanged = target.uri !== document.uri;
+        const previousUri = document.uri;
+        const identityChanged = target.uri !== previousUri;
         if (identityChanged) {
           documentWatchManager.close(document.id);
           registry.migrateIdentity(document, target.uri, t);
@@ -378,7 +492,11 @@ export function App(): JSX.Element {
         document.acknowledgeSave(outcome.capturedRev, snapshot.text, outcome.actualDisk, snapshot.meta, target.uri);
         documentGrants.set(document.id, target.grantId);
         if (identityChanged) await watchDocument(document, target.grantId);
-        setActiveUri(target.uri);
+        // 另存为后身份变化：把每个编辑组里的旧标签、活动标签统一迁到新 uri 并聚焦。
+        setLayout((current) => {
+          const migrated = identityChanged ? replaceUri(current, previousUri, target.uri) : current;
+          return focusUri(migrated, target.uri);
+        });
         if (outcome.durability === 'limited') setNotice(t('notice.durabilityLimited'));
         // 保存会改变工作区状态，顺手刷新一次，面板与状态栏不必等用户手动点刷新。
         git.refresh();
@@ -467,29 +585,35 @@ export function App(): JSX.Element {
       return;
     }
 
-    // migrateIdentity 只换 map 的键，controller 自身的 uri 必须同步，否则 activeUri 查不到它。
+    // migrateIdentity 只换 map 的键，controller 自身的 uri 必须同步，否则标签查不到它。
     document.uri = toUri;
     documentWatchManager.close(document.id);
     const grantId = documentGrants.get(document.id);
     if (grantId) await watchDocument(document, grantId);
-    setActiveUri(toUri);
+    // 所有编辑组里指向旧路径的标签一起迁移，避免分屏中的另一侧还拿着旧 uri。
+    setLayout((current) => focusUri(replaceUri(current, fromUri, toUri), toUri));
     setDocuments(registry.all());
   };
 
-  // 关闭标签与删除条目共用：解监视、清授权、从注册表移除，并把活动标签挪到合适位置。
+  // 关闭标签与删除条目共用：解监视、清授权、从注册表移除、释放共享模型，并从所有编辑组摘掉标签。
   const closeDocuments = (predicate: (document: DocumentController) => boolean): void => {
-    const activeIndex = documents.findIndex((document) => document.uri === activeUri);
     const closing = documents.filter(predicate);
     if (closing.length === 0) return;
+
+    const closingUris = closing.map((document) => document.uri);
+    const session = diffSession;
+    const closesSession = Boolean(session && closing.some((document) => document.uri === session.modifiedUri));
 
     for (const document of closing) {
       documentWatchManager.close(document.id);
       documentGrants.delete(document.id);
       registry.close(document.uri);
+      clearViewStatesForDocument(document.id);
+      documentModels.release(document.id);
     }
 
     // 会话的「改动后」就是这份真实文档：文档关掉，会话也随之结束，否则会留下孤儿页签。
-    if (diffSession && closing.some((document) => document.uri === diffSession.modifiedUri)) {
+    if (closesSession && session) {
       diffSessionNonce.current += 1;
       setDiffSession(undefined);
       setDiffWorkspaceStatus('idle');
@@ -498,9 +622,10 @@ export function App(): JSX.Element {
 
     const remaining = registry.all();
     setDocuments(remaining);
-    if (closing.some((document) => document.uri === activeUri)) {
-      setActiveUri(pickNextActiveUri(activeIndex, remaining.map((document) => document.uri)));
-    }
+    setLayout((current) => removeUris(current, (uri) =>
+      closingUris.includes(uri) ||
+      Boolean(session && closesSession && (uri === session.originalUri || uri === session.modifiedUri))
+    ));
   };
 
   const closeOwnedSessionDocument = (session: DiffSession): void => {
@@ -519,41 +644,67 @@ export function App(): JSX.Element {
   };
 
   // 切换活动页签时必须同步双栏工作区的可见性：落在会话页签上才展示双栏，否则收起。
-  // 点页签和关页签都走这一条路径，避免两处各写一份判断而漏掉其中一条。
-  const activateUri = (uri: string | undefined): void => {
-    setActiveUri(uri);
+  // 点页签、关页签、聚焦编辑组都走这一条判断，避免多处各写一份而漏掉其中一条。
+  const updateDiffVisibilityForUri = (uri: string | undefined): void => {
     setDiffWorkspaceStatus(
       diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri) ? 'ready' : 'idle'
     );
   };
 
-  // 打开设置页签：首次点击追加页签，再次点击只是激活已有页签，不会重复创建。
-  // 与切页签共用 activateUri，双栏 diff 工作区随之收起；同时关掉可能盖在上面的单文件差异浮层。
-  const openSettingsTab = (): void => {
-    setSettingsOpen(true);
+  const activateUriInGroup = (groupId: string, uri: string): void => {
     setDiffTarget(undefined);
-    activateUri(SETTINGS_URI);
+    setLayout((current) => activateTab(current, groupId, uri));
+    updateDiffVisibilityForUri(uri);
   };
 
-  // 关闭设置页签：它不对应任何文档，只需隐藏页签；若它正激活，把活动标签让给最后一个文档，
-  // 没有文档时回退到差异会话（若有），否则回到空编辑区。
-  const closeSettingsTab = (): void => {
-    setSettingsOpen(false);
-    if (activeUri !== SETTINGS_URI) return;
-    const fallback = documents[documents.length - 1]?.uri ?? diffSession?.originalUri;
-    activateUri(fallback);
+  // 点击组内任意区域切换活动组；同时按该组当前标签决定是否展示差异工作区。
+  const handleFocusGroup = (groupId: string): void => {
+    setLayout((current) => focusGroup(current, groupId));
+    const target = layout.groups.find((group) => group.id === groupId);
+    if (target) updateDiffVisibilityForUri(target.activeUri);
   };
 
-  const requestCloseTab = (uri: string): void => {
-    // 设置页签不是文档：关闭只隐藏页签，不走未保存检查与文档关闭流程。
+  // 打开设置页签：已存在则聚焦，否则追加到当前活动组末尾，不会重复创建。
+  const openSettingsTab = (): void => {
+    setDiffTarget(undefined);
+    const existing = findGroupWithUri(layout, SETTINGS_URI);
+    if (existing) {
+      activateUriInGroup(existing.id, SETTINGS_URI);
+      return;
+    }
+    setLayout((current) => openUri(current, SETTINGS_URI));
+    updateDiffVisibilityForUri(SETTINGS_URI);
+  };
+
+  // 在单组内关闭一个标签；若该 uri 不再被任何其他组引用，则走完整文档关闭流程。
+  const closeTabInGroup = (groupId: string, uri: string): void => {
+    const stillOpenElsewhere = layout.groups.some(
+      (group) => group.id !== groupId && group.tabs.includes(uri)
+    );
+    const document = registry.get(uri);
+    if (stillOpenElsewhere || !document) {
+      const next = closeTab(layout, groupId, uri);
+      setLayout(next);
+      if (groupId === next.activeGroupId) {
+        const group = next.groups.find((candidate) => candidate.id === groupId);
+        updateDiffVisibilityForUri(group?.activeUri);
+      }
+      return;
+    }
+    closeDocuments((candidate) => candidate.uri === uri);
+  };
+
+  const requestCloseTab = (groupId: string, uri: string): void => {
+    // 设置页签不是文档：只在当前组摘掉页签，不走未保存检查与文档关闭流程。
     if (uri === SETTINGS_URI) {
-      closeSettingsTab();
+      closeTabInGroup(groupId, uri);
       return;
     }
     const guarded = sessionTabTarget(uri);
-    // 有未保存修改时不能静默丢弃，先让用户确认。
+    // 有未保存修改时不能静默丢弃，先让用户确认；确认后只关闭该组里的这个标签。
     if (guarded?.dirty) {
       setClosingDirty(guarded.uri);
+      setClosingGroupId(groupId);
       return;
     }
     // 快照页签不对应任何文档：关掉它就等于结束整个会话，两个页签一起消失。
@@ -561,8 +712,11 @@ export function App(): JSX.Element {
       closeDiffSession();
       return;
     }
-    if (!guarded) return;
-    closeDocuments((candidate) => candidate.uri === uri);
+    if (!guarded) {
+      closeTabInGroup(groupId, uri);
+      return;
+    }
+    closeTabInGroup(groupId, uri);
   };
 
   // 删除成功后关闭该路径（含其下所有文件）已打开的文档。
@@ -598,6 +752,7 @@ export function App(): JSX.Element {
   // 与 git init 都在这个目录里跑，所以直接用打开的文件夹，不用仓库根（可能在其上层）。
   const openTerminalAt = (directoryUri: string): void => {
     terminalNonce.current += 1;
+    setTerminalMounted(true);
     setTerminalRequest({ cwd: directoryUri, nonce: terminalNonce.current });
   };
 
@@ -677,12 +832,35 @@ export function App(): JSX.Element {
     return true;
   };
 
+  /** 从布局里摘掉会话虚拟页签；真实「改动后」文档若仍打开则保留为普通标签。 */
+  const removeSessionTabs = (session: DiffSession | undefined): void => {
+    if (!session) return;
+    setLayout((current) => removeUris(current, (uri) =>
+      uri === session.originalUri || (session.modifiedUri.startsWith('diff://') && uri === session.modifiedUri)
+    ));
+  };
+
+  /** 把会话两侧页签放进同一编辑组并激活指定一侧；复用已打开的真实文档所在组，避免重复标签。 */
+  const presentDiffSession = (session: DiffSession, targetUri: string): void => {
+    setDiffTarget(undefined);
+    setDiffWorkspaceStatus('ready');
+    setLayout((current) => {
+      const groupId = findGroupWithUri(current, session.modifiedUri)?.id ?? current.activeGroupId;
+      let next = openUriInGroup(current, groupId, session.modifiedUri, { activate: false });
+      next = openUriInGroup(next, groupId, session.originalUri, { activate: false });
+      return activateTab(next, groupId, targetUri);
+    });
+  };
+
   // 点开一个改动文件：左侧「改动前」永远是只读快照；右侧「改动后」在未暂存时
   // 直接打开磁盘上的这份文件，于是继续编辑、保存、外部变更监控全部复用既有链路。
   const loadDiff = async (path: string, staged: boolean): Promise<void> => {
     if (!gitRoot || !root) return;
     const previousSession = diffSession;
-    if (previousSession) closeOwnedSessionDocument(previousSession);
+    if (previousSession) {
+      closeOwnedSessionDocument(previousSession);
+      removeSessionTabs(previousSession);
+    }
     const requestId = ++diffSessionNonce.current;
     const base = git.status?.repoRoot ?? gitRoot.uri;
     const fileUri = `${base}/${path}`;
@@ -762,7 +940,7 @@ export function App(): JSX.Element {
       setDiffSession(session);
       setDiffWorkspaceStatus('ready');
       setDiffWorkspacePath(path);
-      setActiveUri(editable ? fileUri : originalUri);
+      presentDiffSession(session, editable ? fileUri : originalUri);
       if (diff.truncated) setNotice(t('notice.diffTruncated'));
     } catch (error) {
       if (diffSessionNonce.current !== requestId) return;
@@ -776,7 +954,10 @@ export function App(): JSX.Element {
   const openCommitFileDiff = async (hash: string, path: string): Promise<void> => {
     if (!gitRoot) return;
     const previousSession = diffSession;
-    if (previousSession) closeOwnedSessionDocument(previousSession);
+    if (previousSession) {
+      closeOwnedSessionDocument(previousSession);
+      removeSessionTabs(previousSession);
+    }
     const requestId = ++diffSessionNonce.current;
 
     setDiffSession(undefined);
@@ -792,7 +973,7 @@ export function App(): JSX.Element {
       setDiffSession(session);
       setDiffWorkspaceStatus('ready');
       setDiffWorkspacePath(path);
-      setActiveUri(session.originalUri);
+      presentDiffSession(session, session.originalUri);
       if (diff.truncated) setNotice(t('notice.diffTruncated'));
     } catch (error) {
       if (diffSessionNonce.current !== requestId) return;
@@ -808,7 +989,7 @@ export function App(): JSX.Element {
     if (diffSession && isSameDiffTarget(diffSession, path, staged)) {
       setDiffTarget(undefined);
       setDiffWorkspaceStatus('ready');
-      setActiveUri(diffSession.editable ? diffSession.modifiedUri : diffSession.originalUri);
+      setLayout((current) => focusUri(current, diffSession.editable ? diffSession.modifiedUri : diffSession.originalUri));
       return;
     }
     const rightDocument = diffSession?.editable ? registry.get(diffSession.modifiedUri) : undefined;
@@ -816,6 +997,7 @@ export function App(): JSX.Element {
       setDiffTarget(undefined);
       setPendingDiffRequest({ path, staged });
       setClosingDirty(rightDocument.uri);
+      setClosingGroupId(undefined);
       return;
     }
     await loadDiff(path, staged);
@@ -830,18 +1012,12 @@ export function App(): JSX.Element {
     setDiffWorkspaceError(undefined);
     setPendingDiffRequest(undefined);
     if (session) {
+      // 先摘掉虚拟页签；布局 reducer 会把焦点自动回退到组内剩余标签或相邻组。
+      removeSessionTabs(session);
       const document = registry.get(session.modifiedUri);
       if (document && session.documentOwnership === 'session' && (allowDirty || !document.dirty)) {
         closeDocuments((candidate) => candidate === document);
       }
-    }
-    // 活动 URI 是刚消失的虚拟快照时，把焦点挪回剩下的最后一个真实文档。
-    const closesActiveSnapshot = session
-      ? activeUri === session.originalUri || (activeUri === session.modifiedUri && session.modifiedUri.startsWith('diff://'))
-      : activeUri?.startsWith('diff://') ?? false;
-    if (closesActiveSnapshot) {
-      const remaining = registry.all();
-      setActiveUri(remaining.length > 0 ? remaining[remaining.length - 1].uri : undefined);
     }
   };
 
@@ -857,12 +1033,8 @@ export function App(): JSX.Element {
       setDiffSession(undefined);
       setDiffWorkspaceStatus('idle');
       setDiffWorkspaceError(undefined);
+      removeSessionTabs(session);
       closeOwnedSessionDocument(session);
-      setActiveUri((current) => {
-        if (current !== session.originalUri && current !== session.modifiedUri) return current;
-        const remaining = registry.all();
-        return remaining.length > 0 ? remaining[remaining.length - 1].uri : undefined;
-      });
       return undefined;
     }
     let cancelled = false;
@@ -934,13 +1106,33 @@ export function App(): JSX.Element {
     };
   }, [gitRoot?.uri, gitRoot?.grantId, preferences.gitBlameInline, active?.uri, snapshotBlameUri]);
 
-  // 快捷键订阅只建一次：处理函数只用 setPaletteOpen（useState 的 setter，引用稳定），
-  // 闭包里没有会过期的状态，因此不需要再套一层 ref。
+  /** 在指定组右侧拆分：默认把该组当前活动标签复制过去，两侧共享 model 实时同步。 */
+  const splitActiveEditor = (groupId: string = layout.activeGroupId): void => {
+    const result = splitGroup(layout, groupId);
+    setLayout(result.layout);
+    setDiffTarget(undefined);
+    const created = result.layout.groups.find((group) => group.id === result.groupId);
+    updateDiffVisibilityForUri(created?.activeUri);
+  };
+
+  // 快捷键订阅只建一次：分屏/新建窗口动作依赖最新布局，用 useLatest 提升成稳定引用避免闭包过期。
+  const splitAction = useLatest(splitActiveEditor);
+  const newWindowAction = useLatest(createNewWindow);
   useEffect(() => {
     const listener = (event: KeyboardEvent): void => {
       if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'p') {
         event.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && event.shiftKey && event.key.toLocaleLowerCase() === 'n') {
+        event.preventDefault();
+        void newWindowAction.current();
+        return;
+      }
+      if ((event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey && event.key === '\\') {
+        event.preventDefault();
+        splitAction.current();
       }
     };
     window.addEventListener('keydown', listener);
@@ -957,6 +1149,9 @@ export function App(): JSX.Element {
       case COMMANDS.openFolder:
         void openFolder();
         return;
+      case COMMANDS.newWindow:
+        void createNewWindow();
+        return;
       case COMMANDS.save:
         void save();
         return;
@@ -965,6 +1160,9 @@ export function App(): JSX.Element {
         return;
       case COMMANDS.find:
         window.dispatchEvent(new CustomEvent('editor.find'));
+        return;
+      case COMMANDS.splitEditor:
+        splitActiveEditor();
         return;
       default:
         return;
@@ -1020,6 +1218,70 @@ export function App(): JSX.Element {
     () => buildTabs(documents, diffSession, t, settingsOpen),
     [documents, diffSession, t, settingsOpen]
   );
+  const tabItemsByUri = useMemo(
+    () => new Map(tabItems.map((item) => [item.uri, item])),
+    [tabItems]
+  );
+
+  // 每组只渲染自己标签列表里的标签，标题/脏标记继续复用 buildTabs 的统一产物。
+  const itemsForGroup = (groupId: string): TabItem[] => {
+    const group = layout.groups.find((candidate) => candidate.id === groupId);
+    if (!group) return [];
+    return group.tabs
+      .map((uri) => tabItemsByUri.get(uri))
+      .filter((item): item is TabItem => item !== undefined);
+  };
+
+  // 单个编辑组的内容：标签栏（带拆分按钮）+ 设置页/差异浮层/编辑器。
+  const renderGroup = (groupId: string): JSX.Element => {
+    const group = layout.groups.find((candidate) => candidate.id === groupId);
+    const groupActiveUri = group?.activeUri;
+    const document = groupActiveUri ? registry.get(groupActiveUri) : undefined;
+    const isActiveGroup = groupId === layout.activeGroupId;
+    return (
+      <>
+        <Tabs
+          items={itemsForGroup(groupId)}
+          activeUri={groupActiveUri}
+          groupLabel={t('editor.groupLabel')}
+          onSelect={(uri) => activateUriInGroup(groupId, uri)}
+          onClose={(uri) => requestCloseTab(groupId, uri)}
+          onSplit={() => splitActiveEditor(groupId)}
+        />
+        {groupActiveUri === SETTINGS_URI ? (
+          <SettingsPage
+            preferences={preferences}
+            onChange={updatePreferences}
+            // 图标主题列表由 App 取好后注入：设置页本身不发 IPC。
+            iconThemes={iconThemes}
+            // 模型增删的反馈走非阻塞 Toast：设置页不该因为一次保存而弹窗打断。
+            onNotice={showToast}
+          />
+        ) : isActiveGroup && diffTarget ? (
+          <DiffPane
+            title={diffTarget.title}
+            subtitle={diffTarget.subtitle}
+            text={diffError ? t('notice.diffReadFailed', { error: diffError }) : diffText}
+            fontSize={preferences.fontSize}
+            revealFirstHunk={diffTarget.reveal}
+            onClose={() => { setDiffTarget(undefined); setDiffError(undefined); }}
+          />
+        ) : document ? (
+          <EditorPane
+            document={document}
+            groupId={groupId}
+            reveal={reveal}
+            preferences={preferences}
+            blame={blameProvider}
+            onBlur={(blurred) => void autoSaveOnBlur(blurred)}
+          />
+        ) : (
+          <div role="status" {...stylex.props(styles.editorGroupEmpty)}>{t('editor.groupEmpty')}</div>
+        )}
+      </>
+    );
+  };
+
   // 双栏工作区只在没有单文件浮层时占据主区。
   const diffWorkspaceVisible = diffWorkspaceStatus !== 'idle' && !diffTarget;
   const mainMode = mainLayoutMode(diffWorkspaceVisible);
@@ -1036,6 +1298,21 @@ export function App(): JSX.Element {
       <div
         {...stylex.props(styles.root, themeClasses[resolvedTheme], resolvedTheme === 'light' && styles.rootLight)}
         data-theme={resolvedTheme}
+        // 窗口内拖入文件/文件夹：阻止 Electron 默认导航，把真实路径交给主进程统一路由（与 Dock 拖放同一链路）。
+        onDragOver={(event) => {
+          if (event.dataTransfer.types.includes('Files')) event.preventDefault();
+        }}
+        onDrop={(event) => {
+          if (event.dataTransfer.files.length === 0) return;
+          event.preventDefault();
+          const paths = Array.from(event.dataTransfer.files)
+            .map((file) => editorAPI.getPathForFile(file))
+            .filter((path) => path.length > 0);
+          if (paths.length === 0) return;
+          void editorAPI.openPaths(paths).catch((error: unknown) => {
+            setNotice(errorMessage(error, t('notice.openDroppedFailed')));
+          });
+        }}
       >
       <div {...stylex.props(styles.body)}>
         <ActivityBar items={activityItems} footerItems={footerItems} />
@@ -1116,58 +1393,33 @@ export function App(): JSX.Element {
                   blame={blameProvider}
                   onEditorBlur={(document) => void autoSaveOnBlur(document)}
                   onClose={() => {
-                    if (diffSession) requestCloseTab(diffSession.originalUri);
-                    else closeDiffSession();
+                    if (diffSession) {
+                      const groupId = findGroupWithUri(layout, diffSession.originalUri)?.id ?? layout.activeGroupId;
+                      requestCloseTab(groupId, diffSession.originalUri);
+                    } else {
+                      closeDiffSession();
+                    }
                   }}
                 />
               ) : (
-                <>
-                  <Tabs
-                    items={tabItems}
-                    activeUri={activeUri}
-                    onSelect={(uri) => {
-                      setDiffTarget(undefined);
-                      activateUri(uri);
-                    }}
-                    onClose={requestCloseTab}
-                  />
-                  {activeUri === SETTINGS_URI ? (
-                    <SettingsPage
-                      preferences={preferences}
-                      onChange={updatePreferences}
-                      // 图标主题列表由 App 取好后注入：设置页本身不发 IPC。
-                      iconThemes={iconThemes}
-                      // 模型增删的反馈走非阻塞 Toast：设置页不该因为一次保存而弹窗打断。
-                      onNotice={showToast}
-                    />
-                  ) : diffTarget ? (
-                    <DiffPane
-                      title={diffTarget.title}
-                      subtitle={diffTarget.subtitle}
-                      text={diffError ? t('notice.diffReadFailed', { error: diffError }) : diffText}
-                      fontSize={preferences.fontSize}
-                      revealFirstHunk={diffTarget.reveal}
-                      onClose={() => { setDiffTarget(undefined); setDiffError(undefined); }}
-                    />
-                  ) : (
-                    <EditorPane
-                      document={active}
-                      reveal={reveal}
-                      preferences={preferences}
-                      blame={blameProvider}
-                      onBlur={(document) => void autoSaveOnBlur(document)}
-                    />
-                  )}
-                </>
+                <EditorGroups
+                  layout={layout}
+                  renderGroup={renderGroup}
+                  onFocusGroup={handleFocusGroup}
+                />
               )}
-              {/* 底部面板在每一块渲染区之外：看差异工作区时终端照旧可用。 */}
-              <TerminalPanel
-                root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
-                request={terminalRequest}
-                fontSize={preferences.fontSize}
-                onClose={() => setTerminalRequest(undefined)}
-                onNotice={setNotice}
-              />
+              {/* 底部面板在每一块渲染区之外：看差异工作区时终端照旧可用；首次使用才加载 xterm。 */}
+              {terminalMounted && (
+                <Suspense fallback={null}>
+                  <TerminalPanel
+                    root={root?.kind === 'directory' ? { uri: root.uri, grantId: root.grantId } : undefined}
+                    request={terminalRequest}
+                    fontSize={preferences.fontSize}
+                    onClose={() => setTerminalRequest(undefined)}
+                    onNotice={setNotice}
+                  />
+                </Suspense>
+              )}
             </main>
           )}
         />
@@ -1208,13 +1460,21 @@ export function App(): JSX.Element {
         confirmLabel={t('common.close')}
         onConfirm={() => {
           const uri = closingDirty;
+          const groupId = closingGroupId;
           const queuedDiff = pendingDiffRequest;
           setClosingDirty(undefined);
+          setClosingGroupId(undefined);
           setPendingDiffRequest(undefined);
           if (!uri) return;
           // 会话里的文件关掉即结束整个 pair；明确确认后允许关闭会话新开的 dirty 文档。
           if (diffSession && (uri === diffSession.originalUri || uri === diffSession.modifiedUri)) {
             closeDiffSession(true);
+          } else if (queuedDiff) {
+            // 切换 diff 前放弃旧右侧文档：需要关闭整份文档及其所有组内标签。
+            closeDocuments((document) => document.uri === uri);
+          } else if (groupId) {
+            // 用户只是关闭某个编辑组里的标签：其他组若还有该文档的视图就保留。
+            closeTabInGroup(groupId, uri);
           } else {
             closeDocuments((document) => document.uri === uri);
           }
@@ -1222,6 +1482,7 @@ export function App(): JSX.Element {
         }}
         onCancel={() => {
           setClosingDirty(undefined);
+          setClosingGroupId(undefined);
           setPendingDiffRequest(undefined);
         }}
       />

@@ -19,7 +19,10 @@ export class CommitUnknownError extends Error {
   }
 }
 
-export const MAX_TEXT_FILE_BYTES = 50 * 1024 * 1024;
+// 整文件会同时驻留在 JS 字符串与 Monaco 模型中，阈值越高单文件的内存放大越明显。
+// 10MB 已覆盖绝大多数源码/文本文件，再大则交给专门的外部工具处理。
+export const MAX_TEXT_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_TEXT_FILE_MB = MAX_TEXT_FILE_BYTES / (1024 * 1024);
 
 const stamp = async (uri: string): Promise<DiskStamp> => {
   try {
@@ -53,7 +56,9 @@ export const fileAdapter: FileAdapter = {
   async read(uri) {
     const metadata = await fs.stat(uri);
     if (!metadata.isFile()) throw new Error('仅支持普通文件');
-    if (metadata.size > MAX_TEXT_FILE_BYTES) throw new Error('文件超过50MB，首版不以普通编辑模式打开');
+    if (metadata.size > MAX_TEXT_FILE_BYTES) {
+      throw new Error(`文件超过${MAX_TEXT_FILE_MB}MB，首版不以普通编辑模式打开`);
+    }
     return fs.readFile(uri);
   },
   async writeAtomic(uri, bytes, expected): Promise<AtomicWriteResult> {

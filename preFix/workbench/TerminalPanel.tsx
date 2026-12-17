@@ -87,7 +87,8 @@ function TerminalView({ id, fontSize, visible, onExit }: {
     const term = new Terminal({
       fontSize,
       cursorBlink: true,
-      scrollback: 5000,
+      // 每个终端会话都常驻保留滚动缓冲；上限收紧到 2000 行，避免大输出命令长期推高渲染进程内存。
+      scrollback: 2000,
       theme: terminalTheme()
     });
     const fit = new FitAddon();

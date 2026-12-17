@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import type { DiskStamp, OpenResult, SaveOutcome, SaveRequest } from '../shared/document';
 import type { IconTheme, IconThemeSummary } from '../shared/icon-theme';
 import type {
@@ -8,7 +8,6 @@ import type {
   DirectoryPage,
   EntryRef,
   ExternalChange,
-  FolderSelection,
   GitBlameLine,
   GitBlameRequest,
   GitCommitFileSidesRequest,
@@ -33,6 +32,7 @@ import type {
   OpenDroppedPayload,
   OpenSelection,
   Preferences,
+  ProcessMemoryMetric,
   RenameEntryRequest,
   ReplaceOutcome,
   ReplaceRequest,
@@ -48,8 +48,10 @@ import type {
 } from '../shared/protocol';
 
 const api = {
-  chooseFile: (): Promise<OpenSelection | null> => ipcRenderer.invoke('editor.chooseFile'),
-  chooseFolder: (): Promise<FolderSelection | null> => ipcRenderer.invoke('editor.chooseFolder'),
+  chooseFiles: (): Promise<OpenSelection[]> => ipcRenderer.invoke('editor.chooseFiles'),
+  /** 选择文件夹并由主进程按多窗口规则打开（空窗口复用，否则新开窗口）。 */
+  chooseFolder: (): Promise<void> => ipcRenderer.invoke('editor.chooseFolder'),
+  newWindow: (): Promise<void> => ipcRenderer.invoke('editor.newWindow'),
   chooseSaveTarget: (initial?: string): Promise<SaveSelection | null> =>
     ipcRenderer.invoke('editor.chooseSaveTarget', initial),
   readDocument: (payload: { id: string; uri: string; grantId: string }): Promise<OpenResult> =>
@@ -172,6 +174,22 @@ const api = {
   /** 告诉主进程渲染层已订阅完毕，可以投递缓存的拖放队列。 */
   notifyReady(): void {
     ipcRenderer.send('editor.rendererReady');
+  },
+  /** 上报当前窗口打开的工作区文件夹（null 表示没有文件夹），供主进程做多窗口路由。 */
+  reportWorkspace(uri: string | null): void {
+    ipcRenderer.send('editor.workspaceChanged', uri);
+  },
+  /** 窗口内拖入文件/文件夹：统一交给主进程分类并路由到窗口。 */
+  openPaths(paths: string[]): Promise<void> {
+    return ipcRenderer.invoke('editor.openPaths', paths);
+  },
+  /** 把拖入的 File 还原成磁盘路径（Electron 只在渲染层暴露 File 对象）。 */
+  getPathForFile(file: File): string {
+    return webUtils.getPathForFile(file);
+  },
+  /** 内存诊断：返回各 Electron 进程的 working set / private 内存明细（开发排查用）。 */
+  getProcessMetrics(): Promise<ProcessMemoryMetric[]> {
+    return ipcRenderer.invoke('editor.processMetrics');
   }
 };
 

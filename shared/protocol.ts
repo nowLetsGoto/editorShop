@@ -361,14 +361,30 @@ export interface GitFileDiff {
   truncated: boolean;
 }
 
-/** 主进程把 OS 拖放的路径（含已签发授权）推给渲染层。 */
-export interface OpenDroppedPayload {
-  /** 拖放条目的绝对路径；渲染层据此 setRoot 并读取内容。 */
+/** 主进程内存诊断：对应 Electron app.getAppMetrics() 的每个进程内存明细。 */
+export interface ProcessMemoryMetric {
+  pid: number;
+  type: string;
+  workingSetSize: number;
+  peakWorkingSetSize: number;
+  /** 仅部分平台可用（Win32）；macOS 上通常为 undefined。 */
+  privateBytes?: number;
+}
+
+/** 一个已获授权的待打开条目：文件进标签，目录成为该窗口的工作区根。 */
+export interface OpenDroppedEntry {
+  /** 拖放条目的绝对路径；渲染层据此 setRoot 或读取文档内容。 */
   uri: string;
   /** 主进程已 create 的 write grant id；渲染层无需再走一次 choose IPC。 */
   grantId: string;
-  /** 条目实际类型：file 走 openDocument，directory 走目录树。 */
+  /** 条目实际类型：file 走 openDocuments，directory 走目录树。 */
   kind: 'file' | 'directory';
-  /** 同批被忽略的条目数：单根模型只开第一个，其余靠它提示用户。 */
+}
+
+/** 主进程把 OS 拖放 / 窗口打开请求（含已签发授权）推给目标窗口的渲染层。 */
+export interface OpenDroppedPayload {
+  /** 本批要打开的条目；多文件批量打开时全部作为标签落到同一窗口。 */
+  entries: OpenDroppedEntry[];
+  /** 同批被忽略的无效条目数（不存在、非常规文件等），用于提示用户。 */
   ignoredCount: number;
 }

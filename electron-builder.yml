@@ -1,12 +1,28 @@
 appId: com.local.editor
 productName: AICodingEditor
 artifactName: ${productName}-${version}-${arch}.${ext}
+# DMG 用 bzip2（UDBZ）而不是默认的 zlib（UDZO），安装包可再小约 8 MB。
+compression: maximum
+# 只保留应用实际支持的语言包，删掉其余约 50 个 .lproj（约 41 MB 原始体积）。
+electronLanguages:
+  - zh_CN
+  - en
 directories:
   output: release
   buildResources: build
 files:
   - dist/**
   - package.json
+  # node-pty 运行时只需要 JS 入口和当前平台重建出的原生文件，
+  # 预编译多平台包、winpty 源码、测试与头文件都不需要打进安装包。
+  - "!node_modules/node-pty/prebuilds/**"
+  - "!node_modules/node-pty/deps/**"
+  - "!node_modules/node-pty/src/**"
+  - "!node_modules/node-pty/scripts/**"
+  - "!node_modules/node-pty/third_party/**"
+  - "!node_modules/node-pty/typings/**"
+  - "!node_modules/node-pty/build/Release/obj.target/**"
+  - "!node_modules/node-addon-api/**"
 asar: true
 # node-pty 的 .node 与 spawn-helper 必须是真实文件（且保留可执行位），asar 内的虚拟路径无法 exec。
 asarUnpack:

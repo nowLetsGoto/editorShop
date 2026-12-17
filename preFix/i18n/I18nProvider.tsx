@@ -26,12 +26,11 @@ export interface I18nProviderProps {
 export function I18nProvider({ locale, children }: I18nProviderProps): ReactElement {
   const t = useMemo<Translate>(() => createTranslator(locale), [locale]);
 
-  // 两个副作用放在 useEffect：SSR（renderToStaticMarkup）下不会执行，也不会碰 document。
+  // 同步 html lang；窗口标题由 App 统一设置（需要带上当前文件夹名，多窗口时才能区分）。
   useEffect(() => {
     if (typeof document === 'undefined') return;
     document.documentElement.lang = locale;
-    document.title = t('app.title');
-  }, [locale, t]);
+  }, [locale]);
 
   return <I18nContext.Provider value={{ locale, t }}>{children}</I18nContext.Provider>;
 }
