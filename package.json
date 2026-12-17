@@ -2,7 +2,7 @@
   "name": "local-code-editor",
   "version": "0.1.0",
   "private": true,
-  "description": "本地桌面代码编辑器（基础编辑先行，按需扩展）",
+  "description": "AICodingEditor —— 本地桌面代码编辑器（基础编辑先行，按需扩展）",
   "author": "Local Editor Project",
   "type": "module",
   "main": "dist/loadFix/main.cjs",

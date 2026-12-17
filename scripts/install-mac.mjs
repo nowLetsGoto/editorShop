@@ -129,7 +129,7 @@ async function detachResidualMounts(targetDmg) {
   }
 }
 
-// bundleName 形如 LocalCodeEditor.app，已含扩展名；匹配进程时以路径后缀为准，
+// bundleName 形如 AICodingEditor.app，已含扩展名；匹配进程时以路径后缀为准，
 // 这样无论应用装在哪个目录都能命中同一个 bundle。
 function stopRunningInstances(bundleName, executable) {
   const pattern = `/${bundleName}/Contents/MacOS/${executable}`;

@@ -9,7 +9,7 @@ export const LOCALE_LABELS: Record<LocaleId, string> = { 'zh-CN': '简体中文'
  * 插值占位符一律用单花括号 {name}，中英两版的占位符集合必须完全一致。
  */
 export const zhCN = {
-  "app.title": "本地代码编辑器",
+  "app.title": "AICodingEditor",
   "app.openFolderFirst": "请先打开一个文件夹",
   "app.formatDocument": "格式化文档",
   "app.editorNoticeTitle": "编辑器提示",
@@ -182,6 +182,8 @@ export const zhCN = {
   "settings.models.errorBaseUrlInvalid": "Base URL 需要是以 http:// 或 https:// 开头的完整地址",
   "settings.models.errorCapabilityRequired": "至少选择一个能力标签",
   "settings.models.errorDuplicateName": "已有同名模型，请换一个名称",
+  "explorer.title": "资源管理器",
+  "explorer.viewsMenu": "管理视图",
   "explorer.filesSection": "文件",
   "explorer.nameLabel": "名称",
   "explorer.newFile": "新建文件",
@@ -434,7 +436,7 @@ export type MessageKey = keyof typeof zhCN;
 
 /** 英文消息字典：键集合由编译器与 zhCN 强制对齐。 */
 export const en = {
-  "app.title": "Local Code Editor",
+  "app.title": "AICodingEditor",
   "app.openFolderFirst": "Open a folder first",
   "app.formatDocument": "Format Document",
   "app.editorNoticeTitle": "Editor",
@@ -607,6 +609,8 @@ export const en = {
   "settings.models.errorBaseUrlInvalid": "Base URL must be a full address starting with http:// or https://",
   "settings.models.errorCapabilityRequired": "Select at least one capability",
   "settings.models.errorDuplicateName": "A model with this name already exists",
+  "explorer.title": "Explorer",
+  "explorer.viewsMenu": "Manage Views",
   "explorer.filesSection": "Files",
   "explorer.nameLabel": "Name",
   "explorer.newFile": "New File",

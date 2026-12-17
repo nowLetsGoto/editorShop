@@ -243,12 +243,86 @@ export const styles = stylex.create({
   // <mark> 默认是亮黄底，在深色面板上不可读；用既有 tokens 覆盖，不引入新颜色。
   searchMark: { color: tokens.background, backgroundColor: tokens.accent },
   sidebarHint: { margin: 0, padding: tokens.spacing3, color: tokens.muted, fontSize: '12px' },
+  // 侧栏顶部的「资源管理器」标题栏：右侧「…」菜单控制各分区显隐。
+  // 与编辑器页签行同为 36px，左右两栏的水平分界线对齐；吸顶后列表滚动仍可打开菜单。
+  // 高度是下面 explorerHeader 的吸顶偏移，改这里必须同步改那一处 top。
+  explorerTitle: {
+    position: 'sticky',
+    top: 0,
+    zIndex: 2,
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing1,
+    boxSizing: 'border-box',
+    height: '36px',
+    paddingInline: tokens.spacing2,
+    backgroundColor: tokens.panel,
+    borderBottomWidth: 1,
+    borderBottomStyle: 'solid',
+    borderBottomColor: tokens.border,
+    color: tokens.text
+  },
+  explorerTitleLabel: {
+    minWidth: 0,
+    overflow: 'hidden',
+    textOverflow: 'ellipsis',
+    whiteSpace: 'nowrap',
+    color: tokens.text,
+    fontSize: '13px',
+    fontWeight: 600
+  },
+  // 「…」视图菜单：右缘对齐按钮展开，勾选态表示该分区当前可见。
+  explorerViewsMenu: {
+    position: 'fixed',
+    zIndex: 1000,
+    minWidth: '176px',
+    padding: '4px',
+    backgroundColor: tokens.elevated,
+    borderWidth: 1,
+    borderStyle: 'solid',
+    borderColor: tokens.border,
+    borderRadius: '6px',
+    boxShadow: '0 8px 24px rgba(0, 0, 0, 0.35)'
+  },
+  explorerViewsMenuItem: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: tokens.spacing2,
+    width: '100%',
+    boxSizing: 'border-box',
+    textAlign: 'left',
+    paddingBlock: '6px',
+    paddingInline: tokens.spacing2,
+    color: tokens.text,
+    backgroundColor: 'transparent',
+    borderWidth: 0,
+    borderStyle: 'solid',
+    borderColor: 'transparent',
+    borderRadius: '4px',
+    cursor: 'pointer',
+    fontSize: '12px',
+    ':hover': { backgroundColor: tokens.tab },
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '-2px' }
+  },
+  // 勾选列固定宽度：未勾选的分区也留出同样缩进，菜单文字始终对齐在同一条线上。
+  explorerViewsMenuCheck: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '14px',
+    height: '14px',
+    flexShrink: 0,
+    color: tokens.accent
+  },
+  explorerViewsMenuLabel: { minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
   // 资源管理器「文件」分区的标题栏：标题即折叠开关，动作图标仅在展开态出现。
   // 侧栏是滚动容器，标题栏吸顶后列表滚动时仍可随时折叠分区或触发新建/刷新；
   // 必须带不透明底色，否则滚动上去的文件行会从标题文字下方透出来。
+  // top 等于 explorerTitle 的高度，让两行吸顶时紧贴、不露出滚动内容。
   explorerHeader: {
     position: 'sticky',
-    top: 0,
+    top: '36px',
     zIndex: 1,
     display: 'flex',
     alignItems: 'center',

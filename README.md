@@ -1,4 +1,4 @@
-# 本地代码编辑器
+# AICodingEditor
 
 首版桌面工作台采用 Electron + Monaco + React + TypeScript + StyleX + Radix UI。代码位于 `preFix`（渲染进程）、`loadFix`（主进程/预加载/本地服务）和 `shared`（跨层契约）。macOS 优先；Windows/Linux 适配边界已分开，但当前未在这两种系统上运行验证。
 

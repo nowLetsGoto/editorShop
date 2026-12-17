@@ -10,6 +10,7 @@ import { ContextMenu, type ContextMenuItem } from './ContextMenu';
 import { childUri, createTargetDirectory, isSameOrInside, parentOf } from './entry-paths';
 import { validateEntryName, validateEntryPath, type NameValidation } from './entry-name-validation';
 import { ExplorerHeader } from './ExplorerHeader';
+import { ExplorerTitle } from './ExplorerTitle';
 import { FileTree } from './FileTree';
 import { buildTreeRows, locateDraftRow } from './file-tree-rows';
 import { NameDialog } from './NameDialog';
@@ -42,6 +43,9 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   const [confirming, setConfirming] = useState<ConfirmState>();
   // 整个「文件」分区的展开态；收起后列表与标题栏动作一起隐藏。
   const [sectionOpen, setSectionOpen] = useState(true);
+  // 「文件」分区是否展示（由标题栏「…」视图菜单控制，默认展示）：
+  // 它与 sectionOpen 不同——隐藏时连分区标题一起消失，sectionOpen 只收起文件列表。
+  const [filesVisible, setFilesVisible] = useState(true);
   // 当前定位到的条目：新建动作的落点基准，同时高亮展示。
   const [selected, setSelected] = useState<DirectoryEntry>();
   // 行内新建中的条目：非空时在树中对应位置渲染输入行，而不是弹窗。
@@ -64,6 +68,7 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     setSelected(undefined);
     setCreating(undefined);
     setSectionOpen(true);
+    setFilesVisible(true);
     if (!rootUri || !grantId) return undefined;
 
     let cancelled = false;
@@ -352,51 +357,72 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
 
   return (
     <>
-      <ExplorerHeader
-        open={sectionOpen}
-        onToggle={() => {
-          setMenu(undefined);
-          setCreating(undefined);
-          setSectionOpen((open) => !open);
-        }}
-        onNewFile={() => void startCreate('file')}
-        onNewFolder={() => void startCreate('directory')}
-        onRefresh={() => {
-          setCreating(undefined);
-          void refreshTree();
-        }}
-        onCollapse={() => {
-          setCreating(undefined);
-          setExpanded(new Map());
-        }}
+      <ExplorerTitle
+        options={[
+          {
+            id: 'files',
+            label: t('explorer.filesSection'),
+            visible: filesVisible,
+            onToggle: () => {
+              if (filesVisible) {
+                setMenu(undefined);
+                setCreating(undefined);
+              }
+              setFilesVisible((visible) => !visible);
+            }
+          }
+        ]}
       />
 
-      {sectionOpen && (
-        <FileTree
-          rows={rows}
-          selectedUri={selected?.uri}
-          draft={creating && draftPlacement ? {
-            placement: draftPlacement,
-            label: t('explorer.nameLabel'),
-            initialName: creating.initialName,
-            validate: validateCreateName,
-            onSubmit: (name) => void submitCreate(name),
-            onCancel: () => setCreating(undefined)
-          } : undefined}
-          onToggle={(entry) => {
-            setSelected(entry);
-            void toggleFolder(entry);
-          }}
-          onOpen={(entry) => {
-            setSelected(entry);
-            onOpenFile(entry);
-          }}
-          onContextMenu={(entry, position) => {
-            setSelected(entry);
-            setMenu({ ...position, entry });
-          }}
-          cutUri={clipboard?.mode === 'move' ? clipboard.uri : undefined}
-        />
+      {filesVisible && (
+        <>
+          <ExplorerHeader
+            open={sectionOpen}
+            onToggle={() => {
+              setMenu(undefined);
+              setCreating(undefined);
+              setSectionOpen((open) => !open);
+            }}
+            onNewFile={() => void startCreate('file')}
+            onNewFolder={() => void startCreate('directory')}
+            onRefresh={() => {
+              setCreating(undefined);
+              void refreshTree();
+            }}
+            onCollapse={() => {
+              setCreating(undefined);
+              setExpanded(new Map());
+            }}
+          />
+
+          {sectionOpen && (
+            <FileTree
+              rows={rows}
+              selectedUri={selected?.uri}
+              draft={creating && draftPlacement ? {
+                placement: draftPlacement,
+                label: t('explorer.nameLabel'),
+                initialName: creating.initialName,
+                validate: validateCreateName,
+                onSubmit: (name) => void submitCreate(name),
+                onCancel: () => setCreating(undefined)
+              } : undefined}
+              onToggle={(entry) => {
+                setSelected(entry);
+                void toggleFolder(entry);
+              }}
+              onOpen={(entry) => {
+                setSelected(entry);
+                onOpenFile(entry);
+              }}
+              onContextMenu={(entry, position) => {
+                setSelected(entry);
+                setMenu({ ...position, entry });
+              }}
+              cutUri={clipboard?.mode === 'move' ? clipboard.uri : undefined}
+            />
+          )}
+        </>
       )}
 
       {menu && (

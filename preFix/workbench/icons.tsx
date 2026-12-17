@@ -318,6 +318,15 @@ export function IconMore({ size = 15 }: IconProps): JSX.Element {
   );
 }
 
+// 勾选标记：视图菜单里表示该分区当前可见。
+export function IconCheck({ size = 12 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size} strokeWidth={1.6}>
+      <path d="M3.2 8.4L6.6 11.6L12.8 4.8" />
+    </Svg>
+  );
+}
+
 // 服务商字形：只画极简几何标识，不使用各家注册图形，避免商标问题。
 export function IconVendor({ id, size = 14 }: IconProps & { id: string }): JSX.Element {
   switch (id) {
