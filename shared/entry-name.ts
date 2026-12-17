@@ -1,0 +1,39 @@
+export const ENTRY_NAME_MAX_BYTES = 255;
+
+/** 文件名不合法的问题码：主进程据此抛错，渲染层据此映射本地化文案。 */
+export type EntryNameIssueCode =
+  | 'empty'
+  | 'whitespaceOnly'
+  | 'startsWithSlash'
+  | 'dot'
+  | 'edgeWhitespace'
+  | 'slash'
+  | 'reservedChar'
+  | 'tooLong';
+
+/**
+ * 名称规范化，对齐 VS Code `getWellFormedFileName`：
+ * 先去掉首尾制表符，再去掉尾部的路径分隔符。普通空格不在这里动——
+ * 首尾空格仍由校验报错，避免把用户输入悄悄改掉。
+ */
+export function normalizeEntryName(value: string): string {
+  const withoutTabs = value.replace(/^\t+|\t+$/g, '');
+  return withoutTabs.replace(/[\\/]+$/, '');
+}
+
+/**
+ * 跨平台安全的文件名校验（纯函数，主进程与渲染层共用口径）：
+ * 宁可严格，也不要让一个在 macOS 合法、到 Windows 就炸的名字落盘。
+ * 入参按原样传入；调用方提交前可先用 normalizeEntryName 规范化。
+ */
+export function checkEntryName(name: string): { code: EntryNameIssueCode } | null {
+  if (name.length === 0) return { code: 'empty' };
+  if (/^\s+$/.test(name)) return { code: 'whitespaceOnly' };
+  if (name === '.' || name === '..') return { code: 'dot' };
+  if (name[0] === '/' || name[0] === '\\') return { code: 'startsWithSlash' };
+  if (name !== name.trim()) return { code: 'edgeWhitespace' };
+  if (/[/\\\0]/.test(name)) return { code: 'slash' };
+  if (/[:*?"<>|]/.test(name)) return { code: 'reservedChar' };
+  if (new TextEncoder().encode(name).length > ENTRY_NAME_MAX_BYTES) return { code: 'tooLong' };
+  return null;
+}

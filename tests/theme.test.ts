@@ -24,7 +24,7 @@ describe('主题色板', () => {
   it('三套具体主题的每个颜色变量都齐全且非空', () => {
     const paletteKeys = Object.keys(THEME_PALETTES.dark).sort();
     expect(paletteKeys).toEqual([
-      'accent', 'accentOverlay', 'background', 'border', 'elevated',
+      'accent', 'accentOverlay', 'background', 'border', 'elevated', 'focusRing',
       'muted', 'overlay', 'panel', 'status', 'tab', 'text'
     ]);
     for (const theme of ['dark', 'midnight', 'light'] as const) {

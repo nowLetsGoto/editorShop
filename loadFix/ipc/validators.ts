@@ -8,6 +8,7 @@ import {
 import type {
   ClipboardText,
   CopyEntryPathRequest,
+  CreateEntryRequest,
   EntryRef,
   GitBlameRequest,
   GitCommitFileSidesRequest,
@@ -127,6 +128,13 @@ export function validateRenameEntryRequest(value: unknown): asserts value is Ren
   validateObject(value);
   validateEntryFields(value);
   validateString(value.newName, 255);
+}
+
+export function validateCreateEntryRequest(value: unknown): asserts value is CreateEntryRequest {
+  validateObject(value);
+  validateEntryFields(value);
+  validateString(value.name, 255);
+  if (value.kind !== 'file' && value.kind !== 'directory') throw new Error('新建条目类型无效');
 }
 
 export function validateCopyEntryPathRequest(value: unknown): asserts value is CopyEntryPathRequest {

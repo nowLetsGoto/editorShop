@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { ClipboardAdapter } from '../platform/clipboard';
 import type { ShellAdapter } from '../platform/shell';
+import type { EntryCreateKind } from '../../shared/protocol';
 import { assertValidEntryName } from './entry-name';
 
 export class EntryService {
@@ -28,6 +29,23 @@ export class EntryService {
   async trash(uri: string): Promise<void> {
     // 必须走系统回收站，给用户留反悔余地；绝不直接 fs.rm。
     await this.shell.trashItem(uri);
+  }
+
+  /**
+   * 在指定目录下新建空文件或空目录。
+   * 先查重名再落盘，绝不覆盖既有条目；返回新条目 uri 供渲染层展开定位。
+   */
+  async create(directoryUri: string, name: string, kind: EntryCreateKind): Promise<{ uri: string }> {
+    assertValidEntryName(name);
+    const target = path.join(directoryUri, name);
+    await assertAbsent(target, '同名文件或文件夹已存在');
+    if (kind === 'directory') {
+      await fs.mkdir(target);
+    } else {
+      // wx：即使校验与写入之间被其他进程抢先创建，也不会覆盖已有文件。
+      await fs.writeFile(target, '', { flag: 'wx' });
+    }
+    return { uri: target };
   }
 
   async copyPath(uri: string, rootUri: string, mode: 'absolute' | 'relative'): Promise<string> {

@@ -14,6 +14,8 @@ export const tokens = stylex.defineVars({
   // accent(#3794ff = rgb(55,148,255)) 的半透明变体，用于选中态蒙层：
   // 透出面板底色而不是实心蓝。改 accent 时必须同步这里的 rgb 值。
   accentOverlay: 'rgba(55, 148, 255, 0.25)',
+  // 输入框焦点外框的柔化蓝：比 accent 更浅，避免深色底上外框过重。
+  focusRing: '#6cb6ff',
   status: '#007acc',
   overlay: 'rgba(0, 0, 0, 0.5)',
   spacing1: '4px',

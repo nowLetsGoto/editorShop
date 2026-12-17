@@ -1,20 +1,24 @@
 import { useEffect, useMemo, useState } from 'react';
-import type { DirectoryEntry } from '../../shared/protocol';
+import type { DirectoryEntry, EntryCreateKind } from '../../shared/protocol';
 import { editorAPI } from '../api/editor-api';
 import { useLatest } from '../core/use-latest';
 import { useT } from '../i18n/I18nProvider';
 import { msg, raw, type Message } from '../i18n/translate';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ContextMenu, type ContextMenuItem } from './ContextMenu';
-import { isSameOrInside, parentOf } from './entry-paths';
+import { createTargetDirectory, isSameOrInside, parentOf } from './entry-paths';
+import { validateEntryName, type NameValidation } from './entry-name-validation';
+import { ExplorerHeader } from './ExplorerHeader';
 import { FileTree } from './FileTree';
-import { buildTreeRows } from './file-tree-rows';
-import { RenameDialog } from './RenameDialog';
+import { buildTreeRows, locateDraftRow } from './file-tree-rows';
+import { NameDialog } from './NameDialog';
 
 interface MenuState { x: number; y: number; entry: DirectoryEntry; }
 interface ClipboardState { mode: 'copy' | 'move'; uri: string; }
-interface RenameState { uri: string; name: string; }
+interface RenameState { uri: string; name: string; isDirectory: boolean; }
 interface ConfirmState { uri: string; name: string; }
+/** 正在行内新建的条目：记录类型与落点目录，输入框位置由 locateDraftRow 计算。 */
+interface CreateDraft { kind: EntryCreateKind; directoryUri: string; /** 失败重试时恢复的已输入名称。 */ initialName?: string; }
 
 // 文件树的状态与副作用都收在这里：App 只负责打开文件、迁移/关闭文档等跨区域编排。
 export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, onEntryRemoved, canRemoveEntry, onSaveAs, onNotice }: {
@@ -35,6 +39,12 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
   const [clipboard, setClipboard] = useState<ClipboardState>();
   const [renaming, setRenaming] = useState<RenameState>();
   const [confirming, setConfirming] = useState<ConfirmState>();
+  // 整个「文件」分区的展开态；收起后列表与标题栏动作一起隐藏。
+  const [sectionOpen, setSectionOpen] = useState(true);
+  // 当前定位到的条目：新建动作的落点基准，同时高亮展示。
+  const [selected, setSelected] = useState<DirectoryEntry>();
+  // 行内新建中的条目：非空时在树中对应位置渲染输入行，而不是弹窗。
+  const [creating, setCreating] = useState<CreateDraft>();
 
   const rows = useMemo(() => buildTreeRows(entries, expanded), [entries, expanded]);
   const rootUri = root?.uri;
@@ -50,6 +60,9 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     setMenu(undefined);
     setRenaming(undefined);
     setConfirming(undefined);
+    setSelected(undefined);
+    setCreating(undefined);
+    setSectionOpen(true);
     if (!rootUri || !grantId) return undefined;
 
     let cancelled = false;
@@ -61,18 +74,48 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     return () => { cancelled = true; };
   }, [rootUri, grantId]);
 
-  const refreshDirectory = async (parentUri: string): Promise<void> => {
+  /**
+   * 重读某个目录并写回状态：
+   * - 根目录直接替换顶层条目；
+   * - 子目录仅在已展开或显式要求 expand 时更新，默认不偷偷展开。
+   */
+  const refreshDirectory = async (parentUri: string, expand = false): Promise<void> => {
     if (!root) return;
     try {
       const page = await editorAPI.readDirectory({ uri: parentUri, grantId: root.grantId });
       if (parentUri === root.uri) {
         setEntries(page.entries);
       } else {
-        setExpanded((current) => (current.has(parentUri) ? new Map(current).set(parentUri, page.entries) : current));
+        setExpanded((current) => {
+          if (!expand && !current.has(parentUri)) return current;
+          return new Map(current).set(parentUri, page.entries);
+        });
       }
     } catch (error) {
       onNotice(errorMessage(error, msg('explorer.refreshDirFailed')));
     }
+  };
+
+  /** 刷新文件区列表：根目录与当前展开的子目录一并重读，已被删除的目录丢弃展开态。 */
+  const refreshTree = async (): Promise<void> => {
+    if (!root) return;
+    try {
+      const page = await editorAPI.readDirectory({ uri: root.uri, grantId: root.grantId });
+      setEntries(page.entries);
+    } catch (error) {
+      onNotice(errorMessage(error, msg('explorer.refreshDirFailed')));
+      return;
+    }
+    const next = new Map<string, DirectoryEntry[]>();
+    for (const uri of [...expanded.keys()]) {
+      try {
+        const child = await editorAPI.readDirectory({ uri, grantId: root.grantId });
+        next.set(uri, child.entries);
+      } catch {
+        // 目录在磁盘上已消失/改名：丢弃它的展开态即可，其余列表不受影响。
+      }
+    }
+    setExpanded(next);
   };
 
   const toggleFolder = async (entry: DirectoryEntry): Promise<void> => {
@@ -148,8 +191,78 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
       });
       await refreshDirectory(parentOf(target.uri));
       onEntryMoved(target.uri, result.uri);
+      // 定位中的条目被改名时同步新 uri，后续新建仍落在正确的目录。
+      setSelected((current) => (current?.uri === target.uri ? { ...current, uri: result.uri, name } : current));
     } catch (error) {
       onNotice(errorMessage(error, msg('explorer.renameFailed')));
+    }
+  };
+
+  /** 取某个目录当前已知的子项（根目录来自 entries，子目录来自已展开缓存）。 */
+  const siblingEntries = (directoryUri: string): readonly DirectoryEntry[] => {
+    if (root && directoryUri === root.uri) return entries;
+    return expanded.get(directoryUri) ?? [];
+  };
+
+  /** 同级是否已有同名条目（可排除正在改名的条目自身）。 */
+  const hasSiblingName = (directoryUri: string, name: string, excludeUri?: string): boolean =>
+    siblingEntries(directoryUri).some((entry) => entry.name === name && entry.uri !== excludeUri);
+
+  /** 新建名称校验：共享规则 + 当前落点目录的同名检查，实时反馈到输入框下。 */
+  const validateCreateName = (name: string): NameValidation | null => {
+    const issue = validateEntryName(name, t);
+    if (issue) return issue;
+    if (creating && hasSiblingName(creating.directoryUri, name)) {
+      return { message: t('dialog.nameExists', { name }), severity: 'error' };
+    }
+    return null;
+  };
+
+  /** 重命名校验：共享规则 + 同级同名检查（排除被改名条目自己）。 */
+  const validateRenameName = (name: string): NameValidation | null => {
+    const issue = validateEntryName(name, t);
+    if (issue) return issue;
+    if (renaming && name !== renaming.name && hasSiblingName(parentOf(renaming.uri), name, renaming.uri)) {
+      return { message: t('dialog.nameExists', { name }), severity: 'error' };
+    }
+    return null;
+  };
+
+  /**
+   * 点击「新建」后进入行内输入态：
+   * 先确保目标目录处于展开态（否则子级输入行无处可放），再交给 FileTree 渲染输入行。
+   */
+  const startCreate = async (kind: EntryCreateKind): Promise<void> => {
+    if (!root) return;
+    const directoryUri = createTargetDirectory(root.uri, selected);
+    if (directoryUri !== root.uri && !expanded.has(directoryUri)) {
+      try {
+        const page = await editorAPI.readDirectory({ uri: directoryUri, grantId: root.grantId });
+        setExpanded((current) => new Map(current).set(directoryUri, page.entries));
+      } catch (error) {
+        onNotice(errorMessage(error, msg('explorer.createFailed')));
+        return;
+      }
+    }
+    setCreating({ kind, directoryUri });
+  };
+
+  /** 行内输入提交（回车或失焦且非空）：落盘、刷新、选中；文件额外自动打开。 */
+  const submitCreate = async (name: string): Promise<void> => {
+    const draft = creating;
+    setCreating(undefined);
+    if (!root || !draft) return;
+    try {
+      const result = await editorAPI.createEntry({ uri: draft.directoryUri, grantId: root.grantId, name, kind: draft.kind });
+      await refreshDirectory(draft.directoryUri, true);
+      const entry: DirectoryEntry = { uri: result.uri, name, type: draft.kind };
+      setSelected(entry);
+      // 新建文件后直接打开（与 VS Code 一致）；目录保持展开 + 选中即可。
+      if (draft.kind === 'file') onOpenFile(entry);
+    } catch (error) {
+      onNotice(errorMessage(error, msg('explorer.createFailed')));
+      // 失败不丢已输入的名称：带着它重新进入行内输入，改完即可重试。
+      setCreating({ ...draft, initialName: name });
     }
   };
 
@@ -176,6 +289,8 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
         }
         return next;
       });
+      // 被删除的条目（或它内部）正是定位目标时清掉定位，避免新建落到已不存在的目录。
+      setSelected((current) => (current && isSameOrInside(target.uri, current.uri) ? undefined : current));
       await refreshDirectory(parentOf(target.uri));
       onEntryRemoved(target.uri);
     } catch (error) {
@@ -197,27 +312,83 @@ export function ExplorerPane({ root, onOpenFile, onOpenTerminal, onEntryMoved, o
     ...(menu.entry.type === 'file'
       ? [{ id: 'saveAs', label: t('toolbar.saveAs'), onSelect: () => onSaveAs(menu.entry) }]
       : []),
-    { id: 'rename', label: t('common.rename'), onSelect: () => setRenaming({ uri: menu.entry.uri, name: menu.entry.name }) },
+    {
+      id: 'rename',
+      label: t('common.rename'),
+      onSelect: () => setRenaming({
+        uri: menu.entry.uri,
+        name: menu.entry.name,
+        isDirectory: menu.entry.type === 'directory'
+      })
+    },
     { id: 'delete', label: t('common.delete'), onSelect: () => requestDelete(menu.entry) }
   ] : [];
 
+  // 行内输入行插在哪个位置：只有输入状态存在且目标目录在可见树里时才会渲染。
+  const draftPlacement = creating
+    ? locateDraftRow(rows, rootUri ?? '', creating.directoryUri, creating.kind === 'directory')
+    : undefined;
+
   return (
     <>
-      <FileTree
-        rows={rows}
-        onToggle={(entry) => void toggleFolder(entry)}
-        onOpen={onOpenFile}
-        onContextMenu={(entry, position) => setMenu({ ...position, entry })}
-        cutUri={clipboard?.mode === 'move' ? clipboard.uri : undefined}
+      <ExplorerHeader
+        open={sectionOpen}
+        onToggle={() => {
+          setMenu(undefined);
+          setCreating(undefined);
+          setSectionOpen((open) => !open);
+        }}
+        onNewFile={() => void startCreate('file')}
+        onNewFolder={() => void startCreate('directory')}
+        onRefresh={() => {
+          setCreating(undefined);
+          void refreshTree();
+        }}
+        onCollapse={() => {
+          setCreating(undefined);
+          setExpanded(new Map());
+        }}
       />
+
+      {sectionOpen && (
+        <FileTree
+          rows={rows}
+          selectedUri={selected?.uri}
+          draft={creating && draftPlacement ? {
+            placement: draftPlacement,
+            label: t('explorer.nameLabel'),
+            initialName: creating.initialName,
+            validate: validateCreateName,
+            onSubmit: (name) => void submitCreate(name),
+            onCancel: () => setCreating(undefined)
+          } : undefined}
+          onToggle={(entry) => {
+            setSelected(entry);
+            void toggleFolder(entry);
+          }}
+          onOpen={(entry) => {
+            setSelected(entry);
+            onOpenFile(entry);
+          }}
+          onContextMenu={(entry, position) => {
+            setSelected(entry);
+            setMenu({ ...position, entry });
+          }}
+          cutUri={clipboard?.mode === 'move' ? clipboard.uri : undefined}
+        />
+      )}
 
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} items={menuItems} onClose={() => setMenu(undefined)} />
       )}
 
-      <RenameDialog
+      <NameDialog
         open={renaming !== undefined}
+        title={t('dialog.renameTitle')}
+        label={t('dialog.renameLabel')}
         initialName={renaming?.name ?? ''}
+        isDirectory={renaming?.isDirectory ?? false}
+        validate={renaming ? validateRenameName : undefined}
         onSubmit={(name) => void submitRename(name)}
         onCancel={() => setRenaming(undefined)}
       />

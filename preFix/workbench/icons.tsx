@@ -47,6 +47,39 @@ export function IconFiles({ size }: IconProps): JSX.Element {
   );
 }
 
+// 「新建文件」：文档轮廓（右下留白）+ 加号；加号放在右下角与图标主体错开。
+export function IconNewFile({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M3.5 1.8h5.1l3.2 3.2v4.2" />
+      <path d="M3.5 1.8v12.4h5" />
+      <path d="M8.4 1.8v3.4h3.4" />
+      <path d="M11.8 9.3v4.4M9.6 11.5h4.4" />
+    </Svg>
+  );
+}
+
+// 「新建文件夹」：文件夹轮廓 + 居中加号（与 IconNewFile 的文档轮廓区分开）。
+export function IconNewFolder({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M1.8 4.1c0-.5.4-.9.9-.9h3.2l1.4 1.4h5.9c.5 0 .9.4.9.9v6.8c0 .5-.4.9-.9.9H2.7c-.5 0-.9-.4-.9-.9z" />
+      <path d="M8 8v3.2M6.4 9.6h3.2" />
+    </Svg>
+  );
+}
+
+// 「折叠所有文件夹」：上下两个向内的箭头夹住中轴，语义是收拢而非关闭。
+export function IconCollapseFolders({ size = 14 }: IconProps): JSX.Element {
+  return (
+    <Svg size={size}>
+      <path d="M4.4 2.8L8 6.1l3.6-3.3" />
+      <path d="M4.4 13.2L8 9.9l3.6 3.3" />
+      <line x1="3" y1="8" x2="13" y2="8" />
+    </Svg>
+  );
+}
+
 // 标签上的关闭按钮，默认 12px：与 16px 的面板图标同风格，但更小以免压过文字。
 export function IconClose({ size = 12 }: IconProps): JSX.Element {
   return (

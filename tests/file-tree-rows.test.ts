@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTreeRows } from '../preFix/workbench/file-tree-rows';
+import { buildTreeRows, locateDraftRow } from '../preFix/workbench/file-tree-rows';
 import type { DirectoryEntry } from '../shared/protocol';
 
 const directory = (name: string, uri = `/root/${name}`): DirectoryEntry => ({ name, uri, type: 'directory' });
@@ -107,5 +107,69 @@ describe('buildTreeRows', () => {
     const rows = buildTreeRows([src], expanded);
 
     expect(rows.map((row) => row.entry.name)).toEqual(['src', 'components', 'index.ts']);
+  });
+});
+
+describe('locateDraftRow', () => {
+  it('根目录新建文件夹：插在最顶层第一行', () => {
+    const rows = buildTreeRows([directory('src'), file('README.md')], new Map());
+
+    expect(locateDraftRow(rows, '/root', '/root', true)).toEqual({ index: 0, depth: 0 });
+  });
+
+  it('根目录新建文件：插在目录组之后、第一个文件之前', () => {
+    const rows = buildTreeRows([directory('src'), file('README.md')], new Map());
+    // rows: src(0) → README.md(1)
+    expect(locateDraftRow(rows, '/root', '/root', false)).toEqual({ index: 1, depth: 0 });
+  });
+
+  it('根目录只有目录时，新建文件落在目录组之后', () => {
+    const rows = buildTreeRows([directory('src'), directory('tests')], new Map());
+
+    expect(locateDraftRow(rows, '/root', '/root', false)).toEqual({ index: 2, depth: 0 });
+  });
+
+  it('已展开子目录内新建文件夹：插在目录行后的第一行', () => {
+    const src = directory('src');
+    const components = directory('components', '/root/src/components');
+    const expanded = new Map([
+      [src.uri, [components]],
+      [components.uri, [file('Button.tsx', '/root/src/components/Button.tsx')]]
+    ]);
+    const rows = buildTreeRows([src, file('README.md')], expanded);
+
+    // rows: src(0) → components(1) → Button.tsx(2) → README.md(0)
+    expect(locateDraftRow(rows, '/root', '/root/src', true)).toEqual({ index: 1, depth: 1 });
+    expect(locateDraftRow(rows, '/root', '/root/src/components', true)).toEqual({ index: 2, depth: 2 });
+  });
+
+  it('已展开子目录内新建文件：跳过目录子树，插在第一个文件前', () => {
+    const src = directory('src');
+    const components = directory('components', '/root/src/components');
+    const expanded = new Map([
+      [src.uri, [components, file('index.ts', '/root/src/index.ts')]],
+      [components.uri, [file('Button.tsx', '/root/src/components/Button.tsx')]]
+    ]);
+    const rows = buildTreeRows([src, file('README.md')], expanded);
+
+    // rows: src(0) → components(1) → Button.tsx(2) → index.ts(1) → README.md(0)
+    expect(locateDraftRow(rows, '/root', '/root/src', false)).toEqual({ index: 3, depth: 1 });
+    expect(locateDraftRow(rows, '/root', '/root/src/components', false)).toEqual({ index: 2, depth: 2 });
+  });
+
+  it('子目录只有目录没有文件时，新建文件落在该层末尾', () => {
+    const src = directory('src');
+    const components = directory('components', '/root/src/components');
+    const expanded = new Map([[src.uri, [components]]]);
+    const rows = buildTreeRows([src, file('README.md')], expanded);
+
+    // rows: src(0) → components(1) → README.md(0)
+    expect(locateDraftRow(rows, '/root', '/root/src', false)).toEqual({ index: 2, depth: 1 });
+  });
+
+  it('目标目录不在可见树里时返回 undefined', () => {
+    const rows = buildTreeRows([file('README.md')], new Map());
+
+    expect(locateDraftRow(rows, '/root', '/root/missing', false)).toBeUndefined();
   });
 });

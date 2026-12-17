@@ -4,6 +4,7 @@ import type { IconTheme, IconThemeSummary } from '../shared/icon-theme';
 import type {
   ClipboardText,
   CopyEntryPathRequest,
+  CreateEntryRequest,
   DirectoryPage,
   EntryRef,
   ExternalChange,
@@ -67,6 +68,8 @@ const api = {
   revealEntry: (payload: EntryRef): Promise<void> => ipcRenderer.invoke('editor.revealEntry', payload),
   renameEntry: (payload: RenameEntryRequest): Promise<{ uri: string }> =>
     ipcRenderer.invoke('editor.renameEntry', payload),
+  createEntry: (payload: CreateEntryRequest): Promise<{ uri: string }> =>
+    ipcRenderer.invoke('editor.createEntry', payload),
   trashEntry: (payload: EntryRef): Promise<void> => ipcRenderer.invoke('editor.trashEntry', payload),
   copyEntryPath: (payload: CopyEntryPathRequest): Promise<string> =>
     ipcRenderer.invoke('editor.copyEntryPath', payload),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isSameOrInside, parentOf } from '../preFix/workbench/entry-paths';
+import { createTargetDirectory, isSameOrInside, parentOf } from '../preFix/workbench/entry-paths';
 
 describe('isSameOrInside', () => {
   it('自身与子路径都算在内', () => {
@@ -39,5 +39,23 @@ describe('parentOf', () => {
 
   it('兼容反斜杠', () => {
     expect(parentOf('C:\\a\\b.txt')).toBe('C:\\a');
+  });
+});
+
+describe('createTargetDirectory', () => {
+  const dir = (uri: string) => ({ uri, type: 'directory' as const });
+  const file = (uri: string) => ({ uri, type: 'file' as const });
+
+  it('定位到目录时建在该目录内部', () => {
+    expect(createTargetDirectory('/w', dir('/w/src'))).toBe('/w/src');
+  });
+
+  it('定位到文件时建在其所在目录（同级）', () => {
+    expect(createTargetDirectory('/w', file('/w/src/a.ts'))).toBe('/w/src');
+  });
+
+  it('没有定位时落在根目录', () => {
+    expect(createTargetDirectory('/w')).toBe('/w');
+    expect(createTargetDirectory('/w', undefined)).toBe('/w');
   });
 });

@@ -3,6 +3,7 @@ import type { IconTheme, IconThemeSummary } from '../../shared/icon-theme';
 import type {
   ClipboardText,
   CopyEntryPathRequest,
+  CreateEntryRequest,
   DirectoryPage,
   EntryRef,
   ExternalChange,
@@ -60,6 +61,7 @@ export interface RendererEditorAPI {
   replace(payload: ReplaceRequest): Promise<ReplaceOutcome>;
   revealEntry(payload: EntryRef): Promise<void>;
   renameEntry(payload: RenameEntryRequest): Promise<{ uri: string }>;
+  createEntry(payload: CreateEntryRequest): Promise<{ uri: string }>;
   trashEntry(payload: EntryRef): Promise<void>;
   copyEntryPath(payload: CopyEntryPathRequest): Promise<string>;
   transferEntry(payload: TransferEntryRequest): Promise<{ uri: string }>;

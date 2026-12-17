@@ -6,6 +6,13 @@ export interface TreeRow {
   expanded: boolean;
 }
 
+/** 行内新建输入框在可视行序列里的插入位置。 */
+export interface DraftRowPlacement {
+  /** 插在第 index 行之前；等于 rows.length 表示插在末尾。 */
+  index: number;
+  depth: number;
+}
+
 // 与 VS Code comparers.ts 同源的名称比较器：numeric 让 file2 排在 file10 前，
 // sensitivity: 'base' 忽略大小写与重音差异，避免字母大小写打乱分组观感。
 const NAME_COLLATOR = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
@@ -47,4 +54,44 @@ export function buildTreeRows(
 
   visit(roots, 0);
   return rows;
+}
+
+/**
+ * 计算行内新建输入框该插在哪。
+ * 对齐 VS Code 默认排序（目录优先 + 自然序）下空名占位项的落点：
+ * - 新建文件夹（目录组、空名排最前）→ 该层第一行；
+ * - 新建文件（文件组、空名排最前）→ 该层第一个已有文件之前；若该层只有目录（或为空）→ 目录组之后。
+ * 目标目录不在可见行里（例如已被删除/折叠）时返回 undefined，调用方据此不渲染输入框。
+ */
+export function locateDraftRow(
+  rows: readonly TreeRow[],
+  rootUri: string,
+  directoryUri: string,
+  isDirectory: boolean
+): DraftRowPlacement | undefined {
+  if (directoryUri === rootUri) {
+    const depth = 0;
+    // 新建文件夹：目录组首位，即该层第一行。
+    if (isDirectory) return { index: 0, depth };
+    // 新建文件：跳过所有目录（含它们的展开子项），插到第一个文件行之前；没有文件则放到末尾。
+    const firstFile = rows.findIndex((row) => row.depth === depth && row.entry.type !== 'directory');
+    return { index: firstFile >= 0 ? firstFile : rows.length, depth };
+  }
+
+  const folderIndex = rows.findIndex((row) => row.entry.uri === directoryUri);
+  if (folderIndex < 0) return undefined;
+  const depth = rows[folderIndex].depth;
+  const levelDepth = depth + 1;
+  // 该目录的可见子树范围：[folderIndex + 1, subtreeEnd)。
+  let subtreeEnd = folderIndex + 1;
+  while (subtreeEnd < rows.length && rows[subtreeEnd].depth > depth) subtreeEnd += 1;
+
+  if (isDirectory) return { index: folderIndex + 1, depth: levelDepth };
+  // 新建文件：第一个同层文件之前；同级全是目录（或没有子项）时落在该层末尾。
+  for (let index = folderIndex + 1; index < subtreeEnd; index += 1) {
+    if (rows[index].depth === levelDepth && rows[index].entry.type !== 'directory') {
+      return { index, depth: levelDepth };
+    }
+  }
+  return { index: subtreeEnd, depth: levelDepth };
 }

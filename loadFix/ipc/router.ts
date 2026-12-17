@@ -2,6 +2,7 @@ import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import crypto from 'node:crypto';
 import {
   validateCopyEntryPathRequest,
+  validateCreateEntryRequest,
   validateEntryRef,
   validateClipboardWrite,
   validateGitBlameRequest,
@@ -418,6 +419,13 @@ export class IpcRouter {
       validateRenameEntryRequest(payload);
       await this.grants.assert(payload.grantId, payload.uri, 'write');
       return this.entries.rename(payload.uri, payload.newName);
+    });
+
+    ipcMain.handle('editor.createEntry', async (event, payload: unknown) => {
+      assertTrustedSender(event);
+      validateCreateEntryRequest(payload);
+      await this.grants.assert(payload.grantId, payload.uri, 'write');
+      return this.entries.create(payload.uri, payload.name, payload.kind);
     });
 
     ipcMain.handle('editor.trashEntry', async (event, payload: unknown) => {

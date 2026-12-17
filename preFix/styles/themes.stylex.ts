@@ -16,6 +16,7 @@ export interface ThemePalette {
   border: string;
   accent: string;
   accentOverlay: string;
+  focusRing: string;
   status: string;
   overlay: string;
 }
@@ -40,6 +41,7 @@ export const THEME_PALETTES = {
     border: '#3b3b3b',
     accent: '#3794ff',
     accentOverlay: 'rgba(55, 148, 255, 0.25)',
+    focusRing: '#6cb6ff',
     status: '#007acc',
     overlay: 'rgba(0, 0, 0, 0.5)'
   },
@@ -54,6 +56,7 @@ export const THEME_PALETTES = {
     border: '#2a3a5c',
     accent: '#60a5fa',
     accentOverlay: 'rgba(96, 165, 250, 0.25)',
+    focusRing: '#93c5fd',
     status: '#1d4ed8',
     overlay: 'rgba(2, 6, 23, 0.6)'
   },
@@ -68,6 +71,7 @@ export const THEME_PALETTES = {
     border: '#d4d4d4',
     accent: '#0066bf',
     accentOverlay: 'rgba(0, 102, 191, 0.18)',
+    focusRing: '#3399ff',
     status: '#007acc',
     overlay: 'rgba(0, 0, 0, 0.35)'
   }

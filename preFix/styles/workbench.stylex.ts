@@ -243,6 +243,59 @@ export const styles = stylex.create({
   // <mark> 默认是亮黄底，在深色面板上不可读；用既有 tokens 覆盖，不引入新颜色。
   searchMark: { color: tokens.background, backgroundColor: tokens.accent },
   sidebarHint: { margin: 0, padding: tokens.spacing3, color: tokens.muted, fontSize: '12px' },
+  // 资源管理器「文件」分区的标题栏：标题即折叠开关，动作图标仅在展开态出现。
+  explorerHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: tokens.spacing1,
+    paddingInline: tokens.spacing2,
+    paddingBlock: '4px',
+    color: tokens.text
+  },
+  explorerToggle: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '4px',
+    flexGrow: 1,
+    minWidth: 0,
+    paddingInline: '2px',
+    paddingBlock: '4px',
+    borderWidth: 0,
+    backgroundColor: 'transparent',
+    color: tokens.text,
+    fontSize: '12px',
+    letterSpacing: '0.04em',
+    textTransform: 'uppercase',
+    textAlign: 'left',
+    cursor: 'pointer'
+  },
+  explorerChevron: {
+    width: '10px',
+    flexShrink: 0,
+    color: tokens.muted,
+    fontSize: '9px',
+    lineHeight: 1,
+    transitionProperty: 'transform',
+    transitionDuration: '120ms'
+  },
+  explorerChevronCollapsed: { transform: 'rotate(-90deg)' },
+  explorerActions: { display: 'flex', alignItems: 'center', gap: '2px', flexShrink: 0 },
+  explorerAction: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '22px',
+    height: '22px',
+    boxSizing: 'border-box',
+    padding: 0,
+    borderWidth: 0,
+    borderRadius: '4px',
+    backgroundColor: 'transparent',
+    color: tokens.muted,
+    cursor: 'pointer',
+    ':hover': { color: tokens.text, backgroundColor: tokens.tab }
+  },
   // 收起时只能往右拖回来，因此换成方向性光标；展开态左右都能拖，用 col-resize。
   dividerCollapsed: { cursor: 'e-resize' },
   sidebar: {
@@ -334,6 +387,10 @@ export const styles = stylex.create({
   tree: { listStyle: 'none', padding: tokens.spacing2, margin: 0 },
   // 被剪切的条目降低不透明度，作为「已剪切」的可见反馈。
   treeRowCut: { opacity: 0.5 },
+  // 当前定位到的条目：后续「新建」等动作以它为基准，高亮让基准可见。
+  treeRowSelected: { backgroundColor: tokens.accentOverlay },
+  // 行内新建输入行：上下留白与树行一致，缩进由内联 paddingLeft 叠加。
+  treeDraftRow: { paddingBlock: '2px', paddingInlineEnd: tokens.spacing2 },
   contextMenu: {
     position: 'fixed',
     zIndex: 1000,
@@ -403,7 +460,29 @@ export const styles = stylex.create({
     lineHeight: '18px',
     fontFamily: 'inherit',
     fontSize: '12px',
-    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.accent, outlineOffset: '1px' }
+    ':focus-visible': { outlineWidth: '2px', outlineStyle: 'solid', outlineColor: tokens.focusRing, outlineOffset: '1px' }
+  },
+  // 名称校验提示：错误文案贴在输入框下方，颜色沿用设置页错误提示的红色。
+  nameValidation: {
+    margin: '6px 0 0',
+    color: '#f48771',
+    fontSize: '12px',
+    lineHeight: 1.5,
+    overflowWrap: 'anywhere'
+  },
+  // 行内新建输入框 + 错误提示竖向排列；错误文案比对话框更小，避免撑高树行。
+  inlineNameField: {
+    display: 'flex',
+    flexDirection: 'column',
+    gap: '2px',
+    minWidth: 0
+  },
+  inlineNameError: {
+    margin: 0,
+    color: '#f48771',
+    fontSize: '11px',
+    lineHeight: 1.4,
+    overflowWrap: 'anywhere'
   },
   treeButton: {
     // flex 而非 block：一行现在是「箭头 + 图标 + 文件名」三段，

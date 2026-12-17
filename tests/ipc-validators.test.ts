@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { validatePreferences, validateReplaceRequest } from '../loadFix/ipc/validators';
+import { validateCreateEntryRequest, validatePreferences, validateReplaceRequest } from '../loadFix/ipc/validators';
 
 // 显示语言走 Preferences 通道：白名单校验放行合法值、允许字段缺失、拒绝非法值。
 describe('偏好设置中的显示语言校验', () => {
@@ -117,5 +117,22 @@ describe('批量替换请求校验', () => {
   it('拒绝缺少 grantId 的请求', () => {
     const { grantId: _grantId, ...withoutGrant } = base;
     expect(() => validateReplaceRequest(withoutGrant)).toThrow();
+  });
+});
+
+// 新建条目 IPC 入参：目录 uri、授权 id、名称与类型都必须合法。
+describe('新建条目请求校验', () => {
+  const base = { uri: '/tmp/root/src', grantId: 'g1', name: 'new.txt', kind: 'file' as const };
+
+  it('接受文件与文件夹两种类型', () => {
+    expect(() => validateCreateEntryRequest(base)).not.toThrow();
+    expect(() => validateCreateEntryRequest({ ...base, name: 'dir', kind: 'directory' })).not.toThrow();
+  });
+
+  it('拒绝非法类型与缺失字段', () => {
+    expect(() => validateCreateEntryRequest({ ...base, kind: 'symlink' })).toThrow('新建条目类型无效');
+    expect(() => validateCreateEntryRequest({ ...base, name: '' })).toThrow();
+    const { grantId: _grantId, ...withoutGrant } = base;
+    expect(() => validateCreateEntryRequest(withoutGrant)).toThrow();
   });
 });

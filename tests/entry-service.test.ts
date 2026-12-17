@@ -238,3 +238,43 @@ describe('EntryService.reveal / trash', () => {
     expect(trashed).toEqual(['/tmp/x.txt']);
   });
 });
+
+describe('EntryService.create', () => {
+  it('新建空文件：返回 uri 且内容为空', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    const result = await service.create(root, 'new.txt', 'file');
+
+    expect(result.uri).toBe(path.join(root, 'new.txt'));
+    expect(await exists(result.uri)).toBe(true);
+    expect(await readFile(result.uri, 'utf8')).toBe('');
+  });
+
+  it('新建目录', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    const result = await service.create(root, 'components', 'directory');
+
+    expect((await stat(result.uri)).isDirectory()).toBe(true);
+  });
+
+  it('同名条目已存在时拒绝且不覆盖原内容', async () => {
+    const root = await makeRoot();
+    const target = path.join(root, 'a.txt');
+    await writeFile(target, 'keep');
+    const { service } = createService();
+
+    await expect(service.create(root, 'a.txt', 'file')).rejects.toThrow('同名文件或文件夹已存在');
+    await expect(service.create(root, 'a.txt', 'directory')).rejects.toThrow('同名文件或文件夹已存在');
+    expect(await readFile(target, 'utf8')).toBe('keep');
+  });
+
+  it('非法名称直接抛错（带路径分隔符）', async () => {
+    const root = await makeRoot();
+    const { service } = createService();
+
+    await expect(service.create(root, 'nested/a.txt', 'file')).rejects.toThrow('文件名不能包含 / 或 \\');
+  });
+});

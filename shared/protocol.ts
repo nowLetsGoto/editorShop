@@ -232,6 +232,12 @@ export interface TransferEntryRequest {
   grantId: string;
   mode: EntryTransferMode;
 }
+export type EntryCreateKind = 'file' | 'directory';
+export interface CreateEntryRequest extends EntryRef {
+  /** 新条目的单个名字（不含路径分隔符）。 */
+  name: string;
+  kind: EntryCreateKind;
+}
 
 // Git 集成：主进程调用本机 git CLI，renderer 只拿结构化结果。
 // 路径一律是「仓库相对路径」，用 / 分隔；绝对路径只在申请授权时出现。
